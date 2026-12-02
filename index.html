@@ -7,20 +7,20 @@
 <title>Game market price tracker</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect y=%222%22 width=%2216%22 height=%2212%22 rx=%221.5%22 fill=%22%23ffd60a%22/%3E%3Cpath d=%22M3 5.5h3v6H3zM7.5 5.5H13v6H7.5z%22 fill=%22%23171c18%22/%3E%3C/svg%3E">
 <style>
-  /* Yellow (--tag) has one meaning: the cheapest price. Nothing else may use it.
-     Green/red mean price down/up and always come with an arrow or a sign.
-     Site colours are validated for colour-blind separation on --surface in both modes
-     (all pairs of the three sites; adjacent pairs with the two extras). */
+  /* A filled --tag label has one meaning: the cheapest price.
+     Green/red text means price down/up and always comes with an arrow or a sign.
+     A site has one colour: Eldorado yellow, G2G red, FunPay blue, validated for colour-blind separation on
+     --surface in both modes. Light yellow is under 3:1 there, so its lines need their labels and the table view. */
   :root {
     color-scheme:light dark;
     --ground:#dfe4de; --hover:#d3dad2; --surface:#f7f9f6; --sunk:#eaeee9; --ink:#171c18; --muted:#4f5952;
     --line:#cbd2ca; --ctl:#7f8a82; --grid:#e2e7e1; --tag:#ffd60a; --on-tag:#171c18; --good:#00661a; --bad:#b3261e;
-    --eldorado:#e2571a; --g2g:#b03a8c; --funpay:#257de0; --extra1:#00957a; --extra2:#6a4ce2; --other:#6f7a72;
+    --eldorado:#dcab00; --g2g:#d92b2b; --funpay:#257de0; --median:#00957a; --other:#6f7a72;
   }
   @media (prefers-color-scheme:dark) { :root {
     --ground:#202622; --hover:#2b332e; --surface:#2a312c; --sunk:#353d37; --ink:#eaefeb; --muted:#adb7b0;
     --line:#3f4842; --ctl:#79847c; --grid:#38403a; --good:#6fd47b; --bad:#ff9587;
-    --eldorado:#e76624; --g2g:#c552b5; --funpay:#338ced; --extra1:#00a888; --extra2:#9887ef; --other:#8f9a92;
+    --eldorado:#dfb01c; --g2g:#eb5557; --funpay:#338ced; --median:#00a888; --other:#8f9a92;
   } }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
@@ -48,10 +48,11 @@
   /* top bar */
   header { flex:none; display:flex; align-items:center; gap:10px 20px; padding:12px 20px; flex-wrap:wrap; }
   header h1 { font-size:19px; font-weight:800; line-height:1.2; margin:0; width:322px; }
-  #addForm { flex:1 1 320px; display:flex; gap:8px; max-width:660px; }
+  #addForm { flex:1 1 200px; display:flex; gap:8px; max-width:660px; }
   #addMsg { flex-basis:100%; order:9; padding-left:342px; font-size:15px; }
   #addMsg:empty { display:none; }
-  header .end { margin-left:auto; }
+  #currency, #currency[hidden] + #refreshBtn { margin-left:auto; }
+  #currency button:not([aria-pressed=true]):hover { background:var(--hover); }
   #refreshBtn { min-width:112px; font-variant-numeric:tabular-nums; }
 
   main { flex:1; min-height:0; display:grid; grid-template-columns:342px minmax(0,1fr); }
@@ -59,9 +60,9 @@
   /* list of tracked things */
   aside { min-height:0; display:flex; flex-direction:column; }
   .list { flex:1; min-height:0; overflow:auto; padding:0 0 16px 12px; scrollbar-width:thin; }
-  .row { display:block; width:100%; text-align:left; background:none; border:0; border-radius:6px 0 0 6px; padding:7px 14px 7px 10px; cursor:pointer; }
-  .row:hover { background:var(--hover); }
-  .row.sel { background:var(--surface); }
+  .row { --hole:var(--ground); display:block; width:100%; text-align:left; background:none; border:0; border-radius:6px 0 0 6px; padding:7px 14px 7px 10px; cursor:pointer; }
+  .row:hover { background:var(--hover); --hole:var(--hover); }
+  .row.sel { background:var(--surface); --hole:var(--surface); }
   .row:focus-visible { outline-offset:-2px; }
   .cat + .cat, .cat + .loose, .loose { margin-top:14px; }
   .cathead { position:relative; }
@@ -196,7 +197,7 @@
   @media (max-width:1080px) { header h1 { width:auto; } #addMsg { padding-left:0; } }
   @media (max-width:820px) {
     body { height:auto; min-height:100dvh; } main { display:block; }
-    header { padding:12px 16px; } header h1 { flex:1 1 auto; } header .end { margin-left:0; } #addForm { order:3; flex-basis:100%; } #browseBtn { order:4; } #addMsg { order:5; }
+    header { padding:12px 16px; } header h1 { flex:1 1 auto; } #addForm { order:3; flex-basis:100%; } #browseBtn { order:4; } #currency { order:4; } #addMsg { order:5; }
     aside { max-height:52vh; } .list { padding-right:12px; } .row { border-radius:6px; } .foot { padding:10px 16px 14px; }
     #detail { border-radius:10px 10px 0 0; overflow:visible; padding:20px 16px 28px; scroll-margin-top:8px; }
     .head h2 { font-size:23px; } .label { flex:1 1 100%; }
@@ -219,7 +220,8 @@
     <button class="btn primary" id="addBtn">Track it</button>
   </form>
   <button type="button" class="btn" id="browseBtn" title="See every amount of a product and track it on every site at once">Browse products</button>
-  <button type="button" class="btn end" id="refreshBtn" disabled>Refresh</button>
+  <div class="seg" id="currency" role="group" aria-label="Show prices in" hidden></div>
+  <button type="button" class="btn" id="refreshBtn" disabled>Refresh</button>
   <div id="addMsg" role="status"></div>
 </header>
 <main>
@@ -255,28 +257,27 @@ const SHAPE = {
 };
 const shapeOf = (site) => SHAPE[site] || SHAPE.funpay;
 const siteColor = (site) => SITE[site] ? `var(--${site})` : 'var(--other)';
-const EXTRA = ['var(--extra1)', 'var(--extra2)'];
-const glyph = (site, color = siteColor(site), style = '') => `<svg class="glyph" viewBox="-7 -7 14 14" aria-hidden="true" style="${style}"><path d="${shapeOf(site)}" fill="${color}"/></svg>`;
-const siteLabel = (site, color) => `<span class="site">${glyph(site, color)}${esc(siteName(site))}</span>`;
-// Colour per listing in a category. Follows the listing, not its rank: the first one of a site gets the
-// site's colour, a second listing of the same site keeps the shape but takes an extra colour.
-function colorsOf(members) {
-  const seen = new Set(), out = new Map(); let x = 0;
-  for (const l of [...members].sort((a, b) => a.id - b.id)) {
-    out.set(l.id, seen.has(l.site) || !SITE[l.site] ? EXTRA[x++] || 'var(--other)' : siteColor(l.site));
-    seen.add(l.site);
-  }
+// variant tells listings of one site apart without changing its colour: 0 filled, 1 hollow, 2+ hollow with a core
+const DASH = ['', '9 5', '2 5'];
+const dashOf = (variant) => DASH[Math.min(variant || 0, 2)];
+const shapePaths = (d, color, variant = 0) => `<path d="${d}" fill="${color}"/>${variant ? `<path d="${d}" transform="scale(.56)" fill="var(--hole,var(--surface))" stroke="none"/>` : ''}${variant > 1 ? `<path d="${d}" transform="scale(.26)" fill="${color}" stroke="none"/>` : ''}`;
+const glyph = (site, variant = 0, style = '') => `<svg class="glyph" viewBox="-7 -7 14 14" aria-hidden="true" style="${style}">${shapePaths(shapeOf(site), siteColor(site), variant)}</svg>`;
+const siteLabel = (site, variant) => `<span class="site">${glyph(site, variant)}${esc(siteName(site))}</span>`;
+// Which listings of a category repeat a site. Follows the listing (oldest first), not its price rank.
+function variantsOf(members) {
+  const seen = {}, out = new Map();
+  for (const l of [...members].sort((a, b) => a.id - b.id)) out.set(l.id, (seen[l.site] = (seen[l.site] ?? -1) + 1));
   return out;
 }
 const groupMembers = (l) => (l.group && groups().get(l.group)) || [l];
-const colorOf = (l) => colorsOf(groupMembers(l)).get(l.id);
+const variantOf = (l) => variantsOf(groupMembers(l)).get(l.id);
 
 // ---------------------------------------------------------------- state
 // selection: "l:<id>" = one listing, "g:<name>" = category (same product on several sites)
 // median off by default: it's often far above the cheapest offers and flattens the line that matters
 const hidden = new Set(JSON.parse(localStorage.getItem('eptHidden') || '["median"]'));
 const hiddenLines = new Set(); // listings switched off in a category chart, until reload
-let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = 'native', asTable = false;
+let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = localStorage.getItem('eptCurrency') === 'usd' ? 'usd' : 'native', asTable = false;
 const token = () => localStorage.getItem('eptToken') || '';
 const groups = () => { const m = new Map(); for (const l of state.listings) if (l.group) (m.get(l.group) || m.set(l.group, []).get(l.group)).push(l); return m; };
 let picking = false; // FunPay picker or product browser open: background reloads must not wipe it
@@ -291,6 +292,10 @@ const select = (s) => {
 // What a listing costs now, in a currency the whole category shares (mixed currencies fall back to USD)
 const mixed = (ls) => new Set(ls.map((l) => l.currency).filter(Boolean)).size > 1;
 const nowIn = (usd) => (l) => l.last ? (usd ? l.last.min_usd : l.last.min) : null;
+// The currency toggle: USD when it's chosen and every priced listing in here has a USD price
+const useUsd = (ls) => field === 'usd' && ls.some((l) => l.last) && ls.every((l) => !l.last || l.last.min_usd > 0);
+const compareIn = (ls) => nowIn(mixed(ls) || useUsd(ls));
+const shown = (l) => useUsd([l]) ? `${fmt(l.last.min_usd)} USD` : `${fmt(l.last.min)} ${l.currency}`;
 const byPrice = (price) => (a, b) => (price(a) ?? Infinity) - (price(b) ?? Infinity);
 const sameUnit = (ls) => new Set(ls.map((l) => l.unit || '')).size <= 1;
 
@@ -338,7 +343,7 @@ async function load(visit) {
   $('#statusText').textContent = state.refreshing ? 'Fetching fresh prices…'
     : `Prices refresh when someone visits, at most every ${c.refresh_minutes} min` + (c.background_minutes > 0 ? `, and automatically every ${c.background_minutes} min.` : '.');
   cooldownUntil = Date.now() + (state.cooldown_left || 0) * 1000;
-  paintRefresh();
+  paintRefresh(); paintCurrency();
   if (state.refreshing) setTimeout(() => load(false).catch(showError), 4000);
   await render();
 }
@@ -348,6 +353,17 @@ function showError(e) {
   if (state.listings.length) return;
   $('#detail').innerHTML = `<div class="empty"><h2>Can't load the prices</h2><p>The tracker server answered: ${esc(e.message)}. Check that it's running, then try again.</p><button class="btn primary" id="retry">Try again</button></div>`;
   $('#retry').onclick = () => load(true).catch(showError);
+}
+
+// One currency for the whole page. Hidden when there's nothing to switch between.
+function paintCurrency() {
+  const native = [...new Set(state.listings.map((l) => l.currency).filter((c) => c && c !== 'USD'))], el = $('#currency');
+  el.hidden = !native.length;
+  keepFocus(el, () => {
+    el.innerHTML = [['native', native.length === 1 ? native[0] : 'Local', native.length === 1 ? `Show prices in ${native[0]}` : "Show each price in its site's currency"], ['usd', 'USD', 'Show prices in USD']]
+      .map(([f, text, title]) => `<button type="button" data-f="${f}" data-k="${f}" aria-pressed="${field === f}" title="${esc(title)}">${esc(text)}</button>`).join('');
+  });
+  el.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { field = b.dataset.f; localStorage.setItem('eptCurrency', field); paintCurrency(); render().catch(showError); });
 }
 
 // Refresh button: the server keeps one cooldown for everyone, the page just shows it.
@@ -374,58 +390,58 @@ function keepFocus(root, draw) {
 }
 
 // ---------------------------------------------------------------- list
-function spark(points, l, color) {
+function spark(points, l, variant) {
   if (points.length < 2) return '<span></span>';
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const X = (t) => (t - x0) / (x1 - x0 || 1) * 74 + 1, Y = (v) => 19 - (v - y0) / (y1 - y0 || 1) * 16;
   const d = points.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('');
   const e = points[points.length - 1];
-  return `<svg class="spark" viewBox="0 0 84 22" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--ctl)" stroke-width="1.25" stroke-linejoin="round"/><circle cx="${X(e[0])}" cy="${Y(e[1])}" r="3.5" fill="${color}"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 84 22" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--ctl)" stroke-width="1.25" stroke-linejoin="round"/><g transform="translate(${X(e[0])} ${Y(e[1])}) scale(.72)">${shapePaths(shapeOf(l.site), siteColor(l.site), variant)}</g></svg>`;
 }
 const changeHtml = (ch) => ch == null ? '' : Math.abs(ch) < 0.05 ? 'no change in 24 h, '
   : `<span class="${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%</span> in 24 h, `;
 // Sidebar: one block per category (a category = listings of the same product on different sites),
 // each showing its listings nested underneath; uncategorised listings at the bottom.
 const collapsed = new Set(JSON.parse(localStorage.getItem('eptCollapsed') || '[]'));
-function listingRow(l, nested, color) {
+function listingRow(l, nested, variant) {
   const on = sel === 'l:' + l.id;
   const status = `${changeHtml(l.change_24h)}${l.last_error ? `<span class="err">⚠\uFE0E error</span>` : ago(l.last?.t)}`;
   // inside a category the category name already says what it is, so lead with the site
   return `<button class="row item ${on ? 'sel' : ''}" data-sel="l:${l.id}" data-k="l:${l.id}" ${on ? 'aria-current="true"' : ''} title="${esc(l.name)}">
-    ${glyph(l.site, color)}<span class="name">${esc(nested ? siteName(l.site) : l.name)}</span>
-    <span class="price">${l.last ? `${fmt(l.last.min)} ${esc(l.currency)}` : '–'}${l.unit ? ` <span class="muted">${esc(l.unit)}</span>` : ''}</span>
+    ${glyph(l.site, variant)}<span class="name">${esc(nested ? siteName(l.site) : l.name)}</span>
+    <span class="price">${l.last ? esc(shown(l)) : '–'}${l.unit ? ` <span class="muted">${esc(l.unit)}</span>` : ''}</span>
     <span class="sub full">${nested ? esc(l.name) : esc(siteName(l.site))}</span>
-    <span class="sub">${status}</span>${spark(l.spark, l, color)}</button>`;
+    <span class="sub">${status}</span>${spark(l.spark, l, variant)}</button>`;
 }
 // How much more each other listing costs than the cheapest. Same scale in every category, so distances compare.
-function overRail(ls, price, scale, colors) {
+function overRail(ls, price, scale, variants) {
   const live = ls.filter((l) => price(l) != null), best = Math.min(...live.map(price));
   if (live.length < 2 || !best || !sameUnit(ls)) return '';
   const pct = (l) => (price(l) / best - 1) * 100;
   const text = live.map((l) => `${siteName(l.site)} ${pct(l) ? '+' + pct(l).toFixed(1) + '%' : 'cheapest'}`).join(', ');
-  return `<span class="over" title="${esc(text)}"><span class="track">${[...live].sort((a, b) => price(b) - price(a)).map((l) => glyph(l.site, colors.get(l.id), `left:${Math.min(100, pct(l) / scale * 100).toFixed(1)}%`)).join('')}</span><span class="num">+${scale}%</span></span>`;
+  return `<span class="over" title="${esc(text)}"><span class="track">${[...live].sort((a, b) => price(b) - price(a)).map((l) => glyph(l.site, variants.get(l.id), `left:${Math.min(100, pct(l) / scale * 100).toFixed(1)}%`)).join('')}</span><span class="num">+${scale}%</span></span>`;
 }
-let shown; // selection last scrolled into view
+let scrolledTo; // selection last scrolled into view
 function renderList() {
   const gs = [...groups()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
-  const premium = gs.flatMap(([, ls]) => { const p = ls.map(nowIn(mixed(ls))).filter((v) => v > 0); return p.length > 1 && sameUnit(ls) ? [(Math.max(...p) / Math.min(...p) - 1) * 100] : []; });
+  const premium = gs.flatMap(([, ls]) => { const p = ls.map(compareIn(ls)).filter((v) => v > 0); return p.length > 1 && sameUnit(ls) ? [(Math.max(...p) / Math.min(...p) - 1) * 100] : []; });
   const scale = [5, 10, 15, 25, 50, 100, 200, 500].find((s) => s >= Math.max(0, ...premium)) || 1000;
   let html = '';
   for (const [name, ls] of gs) {
-    const price = nowIn(mixed(ls)), colors = colorsOf(ls), sorted = [...ls].sort(byPrice(price));
+    const price = compareIn(ls), variants = variantsOf(ls), sorted = [...ls].sort(byPrice(price));
     const best = sorted[0]?.last ? sorted[0] : null;
     const open = !collapsed.has(name), on = sel === 'g:' + name;
     html += `<div class="cat"><div class="cathead">
       <button class="fold" data-fold="${esc(name)}" data-k="f:${esc(name)}" aria-expanded="${open}" aria-label="Listings in ${esc(name)}"><svg viewBox="0 0 10 10"><path d="M1 3 5 7.5 9 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button class="row ${on ? 'sel' : ''}" data-sel="g:${esc(name)}" data-k="g:${esc(name)}" ${on ? 'aria-current="true"' : ''}>
         <div class="catname">${esc(name)}</div>
-        <div class="catbest">${best ? `<span class="${sameUnit(ls) ? 'tag' : 'num'}">${fmt(best.last.min)} ${esc(best.currency)}</span><span class="muted">${ls.length > 1 ? `on ${esc(siteName(best.site))}, ${count(new Set(ls.map((l) => l.site)).size, 'site')}` : `on ${esc(siteName(best.site))}`}</span>` : `<span class="muted">No price yet</span>`}</div>
-        ${overRail(ls, price, scale, colors)}
-      </button></div>${open ? sorted.map((l) => listingRow(l, true, colors.get(l.id))).join('') : ''}</div>`;
+        <div class="catbest">${best ? `<span class="${sameUnit(ls) ? 'tag' : 'num'}">${esc(shown(best))}</span><span class="muted">${ls.length > 1 ? `on ${esc(siteName(best.site))}, ${count(new Set(ls.map((l) => l.site)).size, 'site')}` : `on ${esc(siteName(best.site))}`}</span>` : `<span class="muted">No price yet</span>`}</div>
+        ${overRail(ls, price, scale, variants)}
+      </button></div>${open ? sorted.map((l) => listingRow(l, true, variants.get(l.id))).join('') : ''}</div>`;
   }
   const loose = state.listings.filter((l) => !l.group);
-  if (loose.length) html += `<div class="loose">${gs.length ? '<h2>Uncategorised</h2>' : ''}${loose.map((l) => listingRow(l, false, siteColor(l.site))).join('')}</div>`;
+  if (loose.length) html += `<div class="loose">${gs.length ? '<h2>Uncategorised</h2>' : ''}${loose.map((l) => listingRow(l, false, 0)).join('')}</div>`;
   if (!state.listings.length) html = '<div class="empty">Nothing tracked yet. Paste an Eldorado, G2G or FunPay link above, or browse products.</div>';
   const list = $('#list');
   keepFocus(list, () => { list.innerHTML = html; });
@@ -434,20 +450,17 @@ function renderList() {
     localStorage.setItem('eptCollapsed', JSON.stringify([...collapsed])); renderList();
   });
   list.querySelectorAll('[data-sel]').forEach((el) => el.onclick = () => select(el.dataset.sel));
-  if (shown !== sel) { shown = sel; if (!narrow()) $('.row.sel', list)?.scrollIntoView({ block: 'nearest' }); }
+  if (scrolledTo !== sel) { scrolledTo = sel; if (!narrow()) $('.row.sel', list)?.scrollIntoView({ block: 'nearest' }); }
 }
 
 // ---------------------------------------------------------------- detail views
 const RANGES = [['24h', 86400, 'the last 24 hours'], ['7d', 7 * 86400, 'the last 7 days'], ['30d', 30 * 86400, 'the last 30 days'], ['All', Infinity, 'the whole history']];
 const rangeText = () => RANGES.find((r) => r[1] === range)[2];
-function filterRow(cur, canUsd, note) {
-  return `<div class="filters"><div class="seg" role="group" aria-label="Time range">${RANGES.map(([n, v, t]) => `<button data-r="${v}" data-k="r:${n}" aria-pressed="${range === v}" title="Show ${t}">${n}</button>`).join('')}</div>
-    ${canUsd ? `<div class="seg" role="group" aria-label="Currency"><button data-f="native" data-k="c:n" aria-pressed="${field !== 'usd'}">${esc(cur)}</button><button data-f="usd" data-k="c:u" aria-pressed="${field === 'usd'}">USD</button></div>` : ''}
-    ${note ? `<span class="muted">${esc(note)}</span>` : ''}</div>`;
+function filterRow(note) {
+  return `<div class="filters"><div class="seg" role="group" aria-label="Time range">${RANGES.map(([n, v, t]) => `<button data-r="${v}" data-k="r:${n}" aria-pressed="${range === v}" title="Show ${t}">${n}</button>`).join('')}</div>${note ? `<span class="muted">${esc(note)}</span>` : ''}</div>`;
 }
 function wireFilters(el) {
   el.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = Number(b.dataset.r); render().catch(showError); });
-  el.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { field = b.dataset.f; render().catch(showError); });
 }
 const priceLabel = (amount, cur, what, best) => `<div class="label ${best ? 'best' : ''}"><div class="amt">${fmt(amount)}<span class="cur">${esc(cur)}</span></div><div class="what">${what}</div></div>`;
 const figure = (title) => `<figure class="grow"><figcaption><span class="ttl">${esc(title)}</span><button class="plain" data-table data-k="table">${asTable ? 'Show as chart' : 'Show as table'}</button></figcaption><div class="legend" hidden></div><div class="plot" style="display:contents"></div></figure>`;
@@ -470,28 +483,28 @@ async function render() {
 async function renderListing(el, l, my) {
   const pts = await historyOf(l.id);
   if (my !== view) return;
-  const last = l.last, hasUsd = l.currency !== 'USD' && pts.some((p) => p.min_usd), usd = field === 'usd' && hasUsd;
-  const key = usd ? 'min_usd' : 'min', cur = usd ? 'USD' : l.currency, color = colorOf(l);
+  const last = l.last, usd = l.currency !== 'USD' && useUsd([l]), noUsd = field === 'usd' && l.last && l.currency !== 'USD' && !usd;
+  const key = usd ? 'min_usd' : 'min', cur = usd ? 'USD' : l.currency, color = siteColor(l.site), variant = variantOf(l);
   const vals = pts.map((p) => p[key]).filter((v) => v != null && isFinite(v));
   const lo = vals.length ? Math.min(...vals) : null, hi = vals.length ? Math.max(...vals) : null, now = last ? last[key] : null;
   // is something else in the category cheaper? Then this one doesn't get the yellow label.
-  const peers = groupMembers(l), comparable = sameUnit(peers), price = nowIn(mixed(peers));
+  const peers = groupMembers(l), comparable = sameUnit(peers), price = compareIn(peers);
   const rival = [...peers].filter((x) => x.id !== l.id && price(x) != null).sort(byPrice(price))[0];
   const cheaper = comparable && rival && price(l) != null && price(rival) < price(l) ? rival : null;
   let verdict = '', detail = '';
   if (now == null) { verdict = 'No price yet.'; detail = 'The first one appears after the next refresh.'; }
   else {
     const pos = lo == null ? '' : now <= lo * 1.0005 ? `This is its lowest price in ${rangeText()}.` : `${((now / lo - 1) * 100).toFixed(1)}% above its low in ${rangeText()}.`;
-    if (cheaper) { const other = shortName(cheaper, peers); verdict = `Costs ${((price(l) / price(cheaper) - 1) * 100).toFixed(1)}% more than ${other}.`; detail = `<a href="#" data-sel="l:${cheaper.id}">${esc(other)} sells it for ${fmt(cheaper.last.min)} ${esc(cheaper.currency)}</a>. ${esc(pos)}`; }
+    if (cheaper) { const other = shortName(cheaper, peers); verdict = `Costs ${((price(l) / price(cheaper) - 1) * 100).toFixed(1)}% more than ${other}.`; detail = `<a href="#" data-sel="l:${cheaper.id}">${esc(other)} sells it for ${esc(shown(cheaper))}</a>. ${esc(pos)}`; }
     else { verdict = comparable && rival ? (price(rival) === price(l) ? `Tied for cheapest in ${l.group}.` : `Cheapest in ${l.group}.`) : pos; detail = comparable && rival ? esc(pos) : ''; }
   }
   const strip = now != null && hi > lo ? `<div class="where" style="--c:${color}" role="img" aria-label="Now ${fmt(now)}, between a low of ${fmt(lo)} and a high of ${fmt(hi)} ${esc(cur)} in ${rangeText()}">
-      <div class="track">${glyph(l.site, color, `left:${clamp((now - lo) / (hi - lo) * 100, 0, 100).toFixed(1)}%`)}</div><div class="ends"><span><span class="muted">Low</span> ${fmt(lo)}</span><span><span class="muted">High</span> ${fmt(hi)}</span></div></div>` : '';
+      <div class="track">${glyph(l.site, variant, `left:${clamp((now - lo) / (hi - lo) * 100, 0, 100).toFixed(1)}%`)}</div><div class="ends"><span><span class="muted">Low</span> ${fmt(lo)}</span><span><span class="muted">High</span> ${fmt(hi)}</span></div></div>` : '';
   const title = usd ? `Cheapest price in ${rangeText()}, USD` : `Prices in ${rangeText()}, ${[l.currency, l.unit].filter(Boolean).join(' ')}`;
   keepFocus(el, () => {
     el.innerHTML = `
-      <div class="head"><h2>${glyph(l.site, color)}<span class="vh">${esc(siteName(l.site))}: </span>${esc(l.name)}</h2></div>
-      <div class="head">${filterRow(l.currency, hasUsd)}
+      <div class="head"><h2>${glyph(l.site, variant)}<span class="vh">${esc(siteName(l.site))}: </span>${esc(l.name)}</h2></div>
+      <div class="head">${filterRow(noUsd ? `No USD price recorded, shown in ${l.currency}` : '')}
         <div class="actions">
           <a class="btn" href="${esc(l.page_url)}" target="_blank" rel="noopener">Open on ${esc(siteName(l.site))}</a>
           <button class="btn" data-a="group" data-k="a:group">${l.group ? 'Category: ' + esc(l.group) : 'Set category'}</button>
@@ -526,13 +539,13 @@ async function renderListing(el, l, my) {
   });
   // emphasis: the cheapest price carries the site's colour, the average stays grey context
   const all = usd ? [{ id: 'usd', label: 'Cheapest (USD)', color, pts: pts.map((p) => ({ t: p.t, v: p.min_usd, p })), shape: shapeOf(l.site) }]
-    : [['cheapest', 'Cheapest', 'min', color, shapeOf(l.site)], ['avg 5 cheapest', 'Average of 5 cheapest', 'avg_top', 'var(--other)'], ['median', 'Median', 'med', 'var(--extra1)']]
+    : [['cheapest', 'Cheapest', 'min', color, shapeOf(l.site)], ['avg 5 cheapest', 'Average of 5 cheapest', 'avg_top', 'var(--other)'], ['median', 'Median', 'med', 'var(--median)']]
       .map(([id, label, k, c, shape]) => ({ id, label, short: id === 'avg 5 cheapest' ? 'Average of 5' : label, color: c, shape, pts: pts.map((p) => ({ t: p.t, v: p[k], p })) }));
   mountFigure($('figure', el), {
     series: all, off: usd ? new Set() : hidden, unit: cur,
     toggle: (id) => { hidden.has(id) ? hidden.delete(id) : hidden.add(id); localStorage.setItem('eptHidden', JSON.stringify([...hidden])); },
     tip: (near) => { const p = near[0].pt.p; return [p.t, usd ? [[color, `${fmt(p.min_usd)} USD`, 'cheapest']] : [
-      [color, `${fmt(p.min)} ${l.currency}`, 'cheapest' + (p.cheapest_seller ? `, from ${p.cheapest_seller}` : '')], ['var(--other)', fmt(p.avg_top), 'average of 5 cheapest'], ['var(--extra1)', fmt(p.med), 'median'], [null, String(p.count), 'offers']]]; },
+      [color, `${fmt(p.min)} ${l.currency}`, 'cheapest' + (p.cheapest_seller ? `, from ${p.cheapest_seller}` : '')], ['var(--other)', fmt(p.avg_top), 'average of 5 cheapest'], ['var(--median)', fmt(p.med), 'median'], [null, String(p.count), 'offers']]]; },
     table: () => ({ head: ['Time', ...(usd ? ['Cheapest (USD)'] : [`Cheapest (${l.currency})`, 'Average of 5 cheapest', 'Median']), 'Offers', 'Cheapest seller'], num: usd ? [1, 2] : [1, 2, 3, 4],
       rows: [...pts].reverse().map((p) => [when(p.t), ...(usd ? [fmt(p.min_usd)] : [fmt(p.min), fmt(p.avg_top), fmt(p.med)]), p.count, p.cheapest_seller || '']) }),
   });
@@ -544,16 +557,16 @@ async function renderGroup(el, name, my) {
   const currencies = new Set(members.map((l) => l.currency).filter(Boolean));
   const units = new Set(members.map((l) => l.unit || '')), comparable = units.size <= 1;
   // Mixed currencies can still be compared through the USD equivalent every snapshot stores
-  const native = [...currencies][0] || '', canUsd = currencies.size === 1 && native !== 'USD';
-  const useUsd = currencies.size > 1 || (canUsd && field === 'usd'), cur = useUsd ? 'USD' : native;
+  const native = [...currencies][0] || '';
+  const usd = currencies.size > 1 || useUsd(members), cur = usd ? 'USD' : native;
   const hist = await Promise.all(members.map((l) => historyOf(l.id)));
   if (my !== view) return;
-  const colors = colorsOf(members), short = (l) => shortName(l, members);
+  const variants = variantsOf(members), short = (l) => shortName(l, members);
   const series = members.map((l, i) => ({
-    id: l.id, l, label: `${siteName(l.site)}: ${l.name}`, short: short(l), color: colors.get(l.id), shape: shapeOf(l.site),
-    pts: hist[i].map((p) => ({ t: p.t, v: useUsd ? p.min_usd : p.min, p })),
+    id: l.id, l, label: `${siteName(l.site)}: ${l.name}`, short: short(l), color: siteColor(l.site), variant: variants.get(l.id), shape: shapeOf(l.site),
+    pts: hist[i].map((p) => ({ t: p.t, v: usd ? p.min_usd : p.min, p })),
   }));
-  const price = nowIn(useUsd);
+  const price = nowIn(usd);
   const ranked = members.map((l, i) => { const v = series[i].pts.map((x) => x.v).filter((x) => x != null && isFinite(x)); return { l, now: price(l), low: v.length ? Math.min(...v) : null, high: v.length ? Math.max(...v) : null }; })
     .sort((a, b) => (a.now ?? Infinity) - (b.now ?? Infinity));
   const best = ranked[0]?.now != null ? ranked[0] : null, next = ranked[1]?.now != null ? ranked[1] : null;
@@ -575,15 +588,15 @@ async function renderGroup(el, name, my) {
 
   keepFocus(el, () => {
     el.innerHTML = `
-      <div class="head"><h2>${esc(name)} <small>${count(members.length, 'listing')}</small></h2>${filterRow(native, canUsd, currencies.size > 1 ? 'Mixed currencies, compared in USD' : '')}</div>
+      <div class="head"><h2>${esc(name)} <small>${count(members.length, 'listing')}</small></h2>${filterRow(currencies.size > 1 ? (field === 'usd' ? '' : 'Mixed currencies, compared in USD') : field === 'usd' && !usd && members.some((l) => l.last) ? `No USD price for every listing, shown in ${native}` : '')}</div>
       <div class="answer">${priceLabel(best?.now, cur, best ? `${esc(short(best.l))}${best.l.unit ? ', ' + esc(best.l.unit) : ''}` : 'Waiting for prices', !!best && comparable)}
         <div class="verdict"><h3>${comparable ? '' : '<span class="err">⚠\uFE0E</span> '}${esc(verdict)}</h3><p>${esc(detail)}</p></div></div>
       <div class="scroll"><table class="cmp"><thead><tr><th>Listing</th><th class="r">Now (${esc(cur)})</th><th class="r">vs best</th><th class="axis" aria-label="Price now, on the range it moved in"><div class="in">${ticks.map((v) => `<span class="tick" style="left:${ax(v)}">${fmt(v)}</span>`).join('')}</div></th><th class="r">Lowest</th><th class="r opt">Highest</th><th class="opt">Updated</th></tr></thead><tbody>
       ${ranked.map(({ l, now, low, high }, k) => `<tr>
-        <td class="wrap">${siteLabel(l.site, colors.get(l.id))}<a href="#" data-sel="l:${l.id}">${esc(l.name)}</a></td>
+        <td class="wrap">${siteLabel(l.site, variants.get(l.id))}<a href="#" data-sel="l:${l.id}">${esc(l.name)}</a></td>
         <td class="r">${k === 0 && best && comparable ? `<span class="tag">${fmt(now)}</span>` : `<b>${fmt(now)}</b>`}</td>
         <td class="r">${now == null || !best ? '–' : k === 0 ? '<span class="best">best</span>' : `<span class="up">+${((now / best.now - 1) * 100).toFixed(1)}%</span>`}</td>
-        <td class="axis" style="--c:${colors.get(l.id)}" title="${now == null ? '' : `Now ${fmt(now)}, between ${fmt(low)} and ${fmt(high)} ${esc(cur)} in ${rangeText()}`}"><div class="in">${lines}${low != null ? `<span class="span" style="left:${ax(low)};width:${((high - low) / (a1 - a0) * 100).toFixed(2)}%"></span>` : ''}${now != null ? glyph(l.site, colors.get(l.id), `left:${ax(now)}`) : ''}</div></td>
+        <td class="axis" style="--c:${siteColor(l.site)}" title="${now == null ? '' : `Now ${fmt(now)}, between ${fmt(low)} and ${fmt(high)} ${esc(cur)} in ${rangeText()}`}"><div class="in">${lines}${low != null ? `<span class="span" style="left:${ax(low)};width:${((high - low) / (a1 - a0) * 100).toFixed(2)}%"></span>` : ''}${now != null ? glyph(l.site, variants.get(l.id), `left:${ax(now)}`) : ''}</div></td>
         <td class="r">${fmt(low)}</td><td class="r opt">${fmt(high)}</td>
         <td class="opt muted">${l.last_error ? `<span class="err" title="${esc(l.last_error)}">⚠\uFE0E error</span>` : ago(l.last?.t)}</td></tr>`).join('')}
       </tbody></table></div>
@@ -593,7 +606,7 @@ async function renderGroup(el, name, my) {
   mountFigure($('figure', el), {
     series, off: hiddenLines, unit: cur, each: true,
     toggle: (id) => { hiddenLines.has(id) ? hiddenLines.delete(id) : hiddenLines.add(id); },
-    tip: (near) => [near[0].pt.t, [...near].sort((a, b) => a.pt.v - b.pt.v).map((r) => [r.s.color, `${fmt(r.pt.v)} ${cur}`, r.s.short])],
+    tip: (near) => [near[0].pt.t, [...near].sort((a, b) => a.pt.v - b.pt.v).map((r) => [r.s.color, `${fmt(r.pt.v)} ${cur}`, r.s.short, r.s.variant])],
     table: () => ({ head: ['Time', 'Site', 'Listing', `Cheapest (${cur})`], num: [3],
       rows: series.flatMap((s) => s.pts.map((x) => ({ x, s }))).sort((a, b) => b.x.t - a.x.t).map(({ x, s }) => [when(x.t), siteName(s.l.site), s.l.name, fmt(x.v)]) }),
   });
@@ -626,7 +639,7 @@ function mountFigure(fig, cfg) {
       legend.replaceChildren(...cfg.series.map((s) => {
         const b = document.createElement('button'); b.dataset.k = 'lg:' + s.id; b.title = 'Show or hide this line';
         b.setAttribute('aria-pressed', !cfg.off.has(s.id));
-        b.innerHTML = `<svg viewBox="-12 -7 24 14" aria-hidden="true"><path d="M-12 0H12" stroke="${s.color}" stroke-width="2"/>${s.shape ? `<path d="${s.shape}" fill="${s.color}" stroke="var(--surface)" stroke-width="2" paint-order="stroke"/>` : ''}</svg>`;
+        b.innerHTML = `<svg viewBox="-12 -7 24 14" aria-hidden="true"><path d="M-12 0H12" stroke="${s.color}" stroke-width="2" stroke-dasharray="${s.variant ? '4 3' : ''}"/>${s.shape ? `<g stroke="var(--surface)" stroke-width="2" paint-order="stroke">${shapePaths(s.shape, s.color, s.variant)}</g>` : ''}</svg>`;
         b.append(each ? s.short : s.label); b.onclick = () => { cfg.toggle(s.id); paint(); };
         return b;
       }));
@@ -697,9 +710,9 @@ function drawChart(box, { series: every, off, unit, tip: tipRows, each }) {
       d += (a ? 'L' : 'M') + n1(X(x.t)) + ',' + n1(Y(x.v));
       if (!a && !b && i < P.length - 1) dots += `<circle cx="${n1(X(x.t))}" cy="${n1(Y(x.v))}" r="4" fill="${s.color}"/>`; // a lone snapshot has no line to show it
     });
-    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${dots}`;
+    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="${s.variant ? 'butt' : 'round'}" stroke-dasharray="${dashOf(s.variant)}"/>${dots}`;
   }).join('');
-  const mark = (s, x, y) => s.shape ? `<path d="${s.shape}" transform="translate(${n1(x)} ${n1(y)})" fill="${s.color}" stroke="var(--surface)" stroke-width="4" paint-order="stroke"/>` : `<circle cx="${n1(x)}" cy="${n1(y)}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="4" paint-order="stroke"/>`;
+  const mark = (s, x, y) => s.shape ? `<g transform="translate(${n1(x)} ${n1(y)})" stroke="var(--surface)" stroke-width="4" paint-order="stroke">${shapePaths(s.shape, s.color, s.variant)}</g>` : `<circle cx="${n1(x)}" cy="${n1(y)}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="4" paint-order="stroke"/>`;
   const marks = [...series].reverse().filter((s) => s.pts.length).map((s) => { const e = s.pts[s.pts.length - 1]; return mark(s, X(e.t), Y(e.v)); }).join('');
   // keep labels apart; a leader line ties a moved label to its line
   ends.sort((a, b) => Y(a.e.v) - Y(b.e.v)).forEach((x) => { x.y = Y(x.e.v); });
@@ -723,7 +736,7 @@ function drawChart(box, { series: every, off, unit, tip: tipRows, each }) {
     // names come from the sites: text nodes only
     const [time, rows] = tipRows(near), add = (p, tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; p.append(e); return e; };
     tip.replaceChildren(); add(tip, 'div', when(time), 'time');
-    for (const [color, value, label] of rows) { const r = add(tip, 'div', null, 'r'), k = add(r, 'i'); if (color) k.style.setProperty('--k', color); add(r, 'b', value); add(r, 'span', label); }
+    for (const [color, value, label, variant] of rows) { const r = add(tip, 'div', null, 'r'), k = add(r, 'i'); if (color) k.style.setProperty('--k', color); if (variant) k.style.borderTopStyle = 'dashed'; add(r, 'b', value); add(r, 'span', label); }
     tip.hidden = false; tip.style.left = '0px';
     const w = tip.offsetWidth, right = X(t) + 14; tip.style.left = (right + w <= W ? right : Math.max(0, X(t) - 14 - w)) + 'px'; tip.style.top = '6px';
   };
@@ -809,7 +822,7 @@ async function browseCatalog(pid) {
     ${products.length > 1 || info.platforms.length > 1 ? `<div class="inline">
       ${products.length > 1 ? `<label>Product <select class="field" id="catProduct">${products.map((p) => `<option value="${esc(p.id)}"${p.id === pid ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
       ${info.platforms.length > 1 ? `<label>G2G platform <select class="field" id="catPlatform">${info.platforms.map((p) => `<option${p === catalogPlatform ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}</div>` : ''}
-    <p class="note">The cheapest price right now for each amount on each site. Yellow is the cheapest of the row. Checked ${ago(info.checked)}, kept for 10 min. <b>Track</b> adds every site that has the amount, as one category.</p>
+    <p class="note">The cheapest price right now for each amount on each site, in ${esc(state.config.currency)}. Yellow is the cheapest of the row. Checked ${ago(info.checked)}, kept for 10 min. <b>Track</b> adds every site that has the amount, as one category.</p>
     ${Object.entries(info.errors).map(([s, e]) => `<p class="note err">⚠\uFE0E ${esc(siteName(s))}: ${esc(e)}</p>`).join('')}
     ${rows ? `<div class="scroll"><table><thead><tr><th>Amount</th>${info.sites.map((s) => `<th>${siteLabel(s)}</th>`).join('')}<th><span class="vh">Track</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No site returned any amounts for this product.</div>'}
     <div id="catMsg" role="status"></div>`;

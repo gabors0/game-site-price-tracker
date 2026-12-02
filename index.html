@@ -93,6 +93,8 @@ const badge = (site) => `<span class="badge ${esc(site)}">${esc(SITE[site] || si
 const PALETTE = ['#60a5fa', '#f87171', '#4ade80', '#f59e0b', '#a78bfa', '#2dd4bf', '#f472b6'];
 
 // selection: "l:<id>" = one listing, "g:<name>" = comparison group
+// median off by default: it's often far above the cheapest offers and flattens the line that matters
+const hidden = new Set(JSON.parse(localStorage.getItem('eptHidden') || '["median"]'));
 let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = 'native';
 const token = () => localStorage.getItem('eptToken') || '';
 const groups = () => { const m = new Map(); for (const l of state.listings) if (l.group) (m.get(l.group) || m.set(l.group, []).get(l.group)).push(l); return m; };
@@ -200,9 +202,14 @@ async function renderListing(el, l) {
     <div class="chart"><div class="tip"></div></div>
     <div class="bar">${rangeButtons()}
       ${hasUsd ? `<button class="${field === 'usd' ? 'on' : ''}" data-a="usd">Show USD</button>` : ''}
-      <div class="legend"><span style="--c:var(--min)">cheapest</span>${field === 'native' ? '<span style="--c:var(--avg)">avg 5 cheapest</span><span style="--c:var(--med)">median</span>' : ''}</div>
+      <div class="legend">${(field === 'native' ? [['cheapest', 'var(--min)'], ['avg 5 cheapest', 'var(--avg)'], ['median', 'var(--med)']] : [['cheapest (USD)', 'var(--min)']])
+        .map(([n, c]) => `<span data-toggle="${n}" title="click to show/hide" style="--c:${c};cursor:pointer;${hidden.has(n) ? 'opacity:.4;text-decoration:line-through' : ''}">${n}</span>`).join('')}</div>
     </div>`;
   wireRange(el);
+  el.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = () => {
+    const n = b.dataset.toggle; hidden.has(n) ? hidden.delete(n) : hidden.add(n);
+    localStorage.setItem('eptHidden', JSON.stringify([...hidden])); render();
+  });
   el.querySelectorAll('[data-a]').forEach((b) => b.onclick = async () => {
     try {
       const a = b.dataset.a;
@@ -221,7 +228,8 @@ async function renderListing(el, l) {
   const series = field === 'usd'
     ? [{ label: 'cheapest (USD)', color: 'var(--min)', width: 2.2, pts: pts.map((p) => ({ t: p.t, v: p.min_usd, p })) }]
     : [['cheapest', 'min', 'var(--min)', 2.2], ['avg 5 cheapest', 'avg_top', 'var(--avg)', 1.4], ['median', 'med', 'var(--med)', 1.4]]
-        .map(([label, k, color, width]) => ({ label, color, width, pts: pts.map((p) => ({ t: p.t, v: p[k], p })) }));
+        .map(([label, k, color, width]) => ({ label, color, width, pts: pts.map((p) => ({ t: p.t, v: p[k], p })) }))
+        .filter((x) => !hidden.has(x.label));
   drawChart($('.chart', el), series, (rows) => {
     const p = rows[0]?.pt.p; if (!p) return '';
     return `<div style="color:#8b91a1">${when(p.t)}</div>` + (field === 'usd' ? `cheapest: <b>${fmt(p.min_usd)} USD</b>` :

@@ -1,0 +1,15 @@
+services:
+  eldorado-tracker:
+    build: .
+    container_name: eldorado-tracker
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # only reachable locally; expose it with your Cloudflare Tunnel
+    volumes:
+      - ./data:/data
+    environment:
+      CURRENCY: HUF
+      REFRESH_MINUTES: "10"      # a visit refreshes prices older than this
+      BACKGROUND_MINUTES: "0"    # set e.g. 30 to also collect when nobody visits
+      MAX_LISTINGS: "50"
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}   # needed to add/rename/delete listings

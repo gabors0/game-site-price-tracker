@@ -1,0 +1,23 @@
+# Alternative to Docker: plain systemd service.
+#   sudo cp -r . /opt/eldorado-tracker && sudo cp eldorado-tracker.service /etc/systemd/system/
+#   sudo systemctl edit eldorado-tracker   # put ADMIN_TOKEN=... under [Service] Environment=
+#   sudo systemctl enable --now eldorado-tracker
+[Unit]
+Description=Eldorado.gg shared price tracker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=eldorado-tracker
+WorkingDirectory=/opt/eldorado-tracker
+Environment=HOST=127.0.0.1 PORT=8080 DB_PATH=/var/lib/eldorado-tracker/prices.db CURRENCY=HUF REFRESH_MINUTES=10 BACKGROUND_MINUTES=0
+# Environment=ADMIN_TOKEN=change-me
+ExecStart=/usr/bin/python3 /opt/eldorado-tracker/server.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

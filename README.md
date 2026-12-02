@@ -1,0 +1,80 @@
+# Eldorado price tracker
+
+Shared, self-hosted price history for [Eldorado.gg](https://www.eldorado.gg) listings: V-Bucks amounts, WoW gold per server, Robux, and so on.
+
+Eldorado has no public price API and no price history. This server builds one: **every time someone opens the site**, listings whose newest snapshot is older than `REFRESH_MINUTES` are re-fetched from Eldorado in the background, and everyone sees the same graphs.
+
+![Screenshot (demo data)](docs/screenshot.png)
+
+- One Python file, standard library only (no pip installs), SQLite storage
+- Tracks the cheapest price, the average of the 5 cheapest, the median, the offer count, the cheapest seller, and a USD equivalent
+- Visits are rate-limited: one refresh pass at a time, at most every `REFRESH_MINUTES` per listing, with 1.5–3 s between requests to Eldorado
+- Adding, renaming and deleting listings require `ADMIN_TOKEN`. Viewing is open to everyone.
+- CSV export per listing
+
+## Run it
+
+**Docker**
+
+```bash
+echo "ADMIN_TOKEN=$(openssl rand -hex 16)" > .env
+docker compose up -d --build
+docker compose logs -f
+```
+
+**Without Docker** (Python ≥ 3.9):
+
+```bash
+ADMIN_TOKEN=change-me python3 server.py
+```
+
+To run it as a service instead, see `eldorado-tracker.service`.
+
+Then open http://localhost:8080, paste an Eldorado link into the box at the bottom left, and enter the admin token when asked. The browser remembers it.
+
+### Make it public with your Cloudflare Tunnel
+
+In the Cloudflare Zero Trust dashboard, go to **Networks → Tunnels → your tunnel → Public hostname → Add**: pick a subdomain, Service `HTTP`, URL `localhost:8080`.
+If you use a config file instead:
+
+```yaml
+ingress:
+  - hostname: prices.example.com
+    service: http://localhost:8080
+```
+
+## Supported links
+
+| Page type | Example | Tracked as |
+|---|---|---|
+| Currency `/g/` | `…/buy-wow-gold/g/0-0-0?te_v0=EU&te_v1=Area%2052&te_v2=Horde` | WoW Gold — EU · Area 52 · Horde (per 1K) |
+| Top-up `/t/` | `…/fortnite-vbucks/t/16?attribute_value_id=2400vbucks` | Fortnite V-Bucks — 2400 V-Bucks |
+
+Copy the link **after** choosing the server or amount on Eldorado, because those choices are part of the URL.
+Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many different things, so one price line for the page wouldn't mean anything.
+
+## Settings (environment variables)
+
+| Variable | Default | |
+|---|---|---|
+| `CURRENCY` | `HUF` | Currency Eldorado quotes prices in (sent as its currency cookie) |
+| `REFRESH_MINUTES` | `10` | A visit refreshes listings older than this |
+| `BACKGROUND_MINUTES` | `0` | `>0` also collects on a timer when nobody visits, for a gap-free graph |
+| `ADMIN_TOKEN` | *(empty)* | Required to add, rename or delete. **If empty, anyone can.** |
+| `MAX_LISTINGS` | `50` | Maximum number of tracked listings |
+| `PORT` / `HOST` / `DB_PATH` | `8080` / `0.0.0.0` / `./data/prices.db` | |
+
+## How it gets prices
+
+It calls the same internal JSON endpoints Eldorado's own pages use:
+
+- currency pages: `/api/predefinedOffers/augmentedGame/offers?gameId=…&category=Currency&tradeEnvironmentValue0=…`
+- top-ups: `…/topOffer` and `…/remainingOffers?…&<attribute>=<value>`. The two are merged, and up to 50 offers are checked rather than the 6 the page shows, because the page ranks offers by seller score, not price.
+
+These are undocumented and can change. If a listing shows **⚠ error**, the detail view shows the reason. A `403`/`503` usually means Cloudflare is blocking the server's requests.
+
+## Notes
+
+- Graphs only have points when someone visited, or on the timer if `BACKGROUND_MINUTES` is set. Gaps longer than 6 hours are drawn as breaks, not flat lines.
+- Back up the data by copying `data/prices.db`. It's safe to copy while the server is running (WAL mode).
+- The companion userscript (`userscript/eldorado-price-tracker.user.js`) records prices locally in your own browser while you browse Eldorado.

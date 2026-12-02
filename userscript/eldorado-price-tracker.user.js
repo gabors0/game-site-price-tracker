@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Eldorado.gg Price Tracker
 // @namespace    https://github.com/local/eldorado-price-tracker
-// @version      1.1.0
-// @description  Records offer prices you see on Eldorado.gg and graphs how they fluctuate. Optional auto-polling of watched listings while an Eldorado tab is open.
+// @version      1.2.0
+// @description  Records offer prices you see on Eldorado.gg and graphs how they fluctuate. Optional auto-polling of watched listings while an Eldorado tab is open, and optional sync with your own price-tracker server.
 // @match        https://www.eldorado.gg/*
 // @match        https://eldorado.gg/*
 // @run-at       document-start
@@ -11,7 +11,9 @@
 // @grant        GM_deleteValue
 // @grant        GM_listValues
 // @grant        GM_notification
+// @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
+// @connect      *
 // @noframes
 // ==/UserScript==
 
@@ -24,6 +26,11 @@
  * - Each distinct API query (minus paging) = one "series". Star a series to have it
  *   re-fetched every N minutes while any Eldorado tab is open (tabs coordinate, so no double polling).
  * - Data lives in your userscript manager's storage. Export/import JSON or CSV from the panel.
+ * - Optional, off by default: Server sync points the script at a price-tracker server you run
+ *   (server.py in this repo) with its ADMIN_TOKEN. Opening a listing page your server tracks then
+ *   asks the server to refresh it; the server fetches the prices itself. Nothing is sent until
+ *   you set it up (that's what @connect * is for: your userscript manager asks before the first
+ *   request to a new server).
  *
  * Caveat: stats come from page 1 of whatever sort the page used. Eldorado's default sort
  * is cheapest first, so "min" is the real floor unless you re-sorted the listing.
@@ -43,6 +50,7 @@
     statsTopN: 5,
   };
   const settings = Object.assign({}, DEFAULTS, GM_getValue('settings', {}));
+  settings.pollMinutes = Math.max(10, settings.pollMinutes); // polls run with your Eldorado login; keep them gentle
   const saveSettings = () => GM_setValue('settings', settings);
 
   // ---------- storage ----------
@@ -370,6 +378,81 @@
     } catch (e) { LOG('page capture failed', e); }
   }
 
+  // ---------- optional sync with your own price-tracker server ----------
+  // Off until you enter a server address and its ADMIN_TOKEN (Server sync button). Not included in JSON exports.
+  const getServer = () => GM_getValue('server', { url: '', token: '' });
+  let serverState = null; // what the server said about the current page: { tracked, trackable, refreshed, listing } | { busy } | { error }
+  let lastSync = { page: null, t: 0 };
+
+  function serverCall(path, body) {
+    const s = getServer();
+    return new Promise((resolve, reject) => GM_xmlhttpRequest({
+      method: 'POST', url: s.url + path, data: JSON.stringify(body), timeout: 60000,
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': s.token },
+      onload: (r) => {
+        let j = {};
+        try { j = JSON.parse(r.responseText); } catch {}
+        if (r.status >= 200 && r.status < 300) resolve(j); else reject(new Error(j.error || 'HTTP ' + r.status));
+      },
+      onerror: () => reject(new Error("can't reach the server")),
+      ontimeout: () => reject(new Error('the server timed out')),
+    }));
+  }
+
+  async function syncPage(force) {
+    if (!getServer().url || !/\/(g|t)\/\d+/.test(location.pathname)) { serverState = null; return paintServer(); }
+    const page = pageKey();
+    if (!force && lastSync.page === page && Date.now() - lastSync.t < 60000) return;
+    lastSync = { page, t: Date.now() };
+    serverState = { busy: true }; paintServer();
+    let res;
+    try { res = await serverCall('/api/refresh-page', { url: location.href }); } catch (e) { res = { error: e.message }; }
+    if (pageKey() !== page) return; // navigated on meanwhile; that page's own sync paints
+    serverState = res;
+    paintServer();
+  }
+
+  async function trackOnServer() {
+    serverState = { busy: true }; paintServer();
+    try { await serverCall('/api/listings', { url: location.href }); } catch (e) { serverState = { error: e.message }; return paintServer(); }
+    syncPage(true);
+  }
+
+  function paintServer() {
+    const el = root && root.querySelector('.srv');
+    if (!el) return;
+    const s = serverState;
+    let html = '';
+    if (s) {
+      const name = esc(new URL(getServer().url).host);
+      const l = s.listing;
+      if (s.busy) html = `${name}: syncing…`;
+      else if (s.error) html = `<span class="err">${name}: ${esc(s.error)}</span>`;
+      else if (s.tracked) html = `<span title="${esc(l.name)}">${name}: ✓ ${s.refreshed ? 'refreshed' : 'tracked'} · ${l.last ? fmt(l.last.min) + ' ' + esc(l.currency) : 'no price yet'}</span>`;
+      else if (s.trackable) html = `${name}: not tracked <button class="b" data-a="track">Track on my server</button>`;
+    }
+    el.innerHTML = html;
+    el.hidden = !html;
+  }
+
+  function editServer() {
+    const s = getServer();
+    const url = prompt('Your own price-tracker server, e.g. https://prices.example.com (empty = sync off).\n' +
+      'Only use a server you run: it is told which Eldorado listing pages you open.', s.url);
+    if (url === null) return;
+    const clean = url.trim().replace(/\/+$/, '');
+    if (clean && !/^https?:\/\/[^/?#\s]+$/i.test(clean)) return alert('Enter just the address, like https://prices.example.com');
+    let token = '';
+    if (clean) {
+      const t = prompt(`The server's ADMIN_TOKEN${s.token ? ' (empty = keep the saved one)' : ''}:`, '');
+      if (t === null) return;
+      token = t.trim() || s.token;
+      if (!token) return alert('Sync needs the token: the server only accepts it with ADMIN_TOKEN');
+    }
+    GM_setValue('server', { url: clean, token });
+    syncPage(true);
+  }
+
   // ---------- auto-poll for starred series ----------
   async function pollOnce() {
     const now = Date.now();
@@ -427,6 +510,8 @@
     .item .sub { color: #8b91a1; font-size: 11.5px; margin-top: 2px; display: flex; gap: 8px; }
     .up { color: #f87171; } .down { color: #4ade80; }
     .foot { border-top: 1px solid #2c303b; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .srv { border-top: 1px solid #2c303b; padding: 8px 12px; font-size: 12px; color: #8b91a1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .srv[hidden] { display: none; } .srv .err { color: #f87171; }
     button.b { background: #1f2330; color: #e8eaf0; border: 1px solid #343949; border-radius: 6px; padding: 5px 9px; font-size: 12px; cursor: pointer; }
     button.b:hover { background: #2a2f3e; }
     button.b.on { background: #2b3a5c; border-color: #4a6aa8; }
@@ -462,10 +547,12 @@
         <div class="side">
           <h2>Tracked listings</h2>
           <div class="list"></div>
+          <div class="srv" hidden></div>
           <div class="foot">
             <button class="b" data-a="exportJson">Export JSON</button>
             <button class="b" data-a="importJson">Import</button>
             <button class="b" data-a="settings">Settings</button>
+            <button class="b" data-a="server">Server sync</button>
             <button class="b" data-a="debug">Debug</button>
           </div>
         </div>
@@ -480,8 +567,11 @@
       if (a === 'exportJson') exportJson();
       if (a === 'importJson') importJson();
       if (a === 'settings') editSettings();
+      if (a === 'server') editServer();
       if (a === 'debug') { selected = '__debug'; render(); }
     };
+    root.querySelector('.srv').onclick = (e) => { if (e.target.dataset && e.target.dataset.a === 'track') trackOnServer(); };
+    paintServer();
     listeners.add((id) => {
       fab.classList.add('flash'); setTimeout(() => fab.classList.remove('flash'), 1500);
       if (panel.classList.contains('open')) render(id === selected);
@@ -693,10 +783,10 @@
   }
 
   function editSettings() {
-    const v = prompt('Auto-poll interval for starred listings, in minutes (min 2):', settings.pollMinutes);
+    const v = prompt('Auto-poll interval for starred listings, in minutes (min 10). Polls use your Eldorado login, so keep this gentle:', settings.pollMinutes);
     if (v === null) return;
     const n = Number(v);
-    if (!Number.isFinite(n) || n < 2) return alert('Use a number ≥ 2');
+    if (!Number.isFinite(n) || n < 10) return alert('Use a number ≥ 10');
     settings.pollMinutes = n;
     const g = prompt('Min seconds between passive snapshots of the same listing:', settings.passiveMinGapSec);
     if (g !== null && Number.isFinite(Number(g)) && Number(g) >= 0) settings.passiveMinGapSec = Number(g);
@@ -749,8 +839,9 @@
   function onReady() {
     buildUI();
     captureCurrentPage();
+    syncPage();
     let href = location.href; // SPA navigation: re-check after each URL change
-    setInterval(() => { if (location.href !== href) { href = location.href; captureCurrentPage(); } }, 1000);
+    setInterval(() => { if (location.href !== href) { href = location.href; captureCurrentPage(); syncPage(); } }, 1000);
     setTimeout(pollOnce, 5000);
     setInterval(pollOnce, 60000);
     let resizeT;

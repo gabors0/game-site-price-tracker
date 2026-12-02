@@ -132,4 +132,5 @@ These endpoints are undocumented and can change. If a listing shows **⚠ error*
 
 - Graphs only have points when someone visited, or on the timer if `BACKGROUND_MINUTES` is set. Gaps longer than 6 hours are drawn as breaks, not flat lines.
 - Back up the data by copying `data/prices.db`. It's safe to copy while the server is running (WAL mode).
-- The companion userscript (`userscript/eldorado-price-tracker.user.js`) records prices locally in your own browser while you browse Eldorado.
+- The companion userscript (`userscript/eldorado-price-tracker.user.js`) records prices locally in your own browser while you browse Eldorado. Starred listings are re-checked with your Eldorado login while a tab is open, at most every 10 minutes.
+- **Userscript server sync** (optional, off by default): in the script's panel, press **Server sync** and enter your server's address and `ADMIN_TOKEN`. Opening an Eldorado listing page that your server tracks then makes the server refresh it (at most every 2 minutes per listing), and untracked pages get a **Track on my server** button. The server fetches the prices itself, so the data matches its other snapshots. The token stays in your browser's userscript storage and is left out of JSON exports.

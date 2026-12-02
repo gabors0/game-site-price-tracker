@@ -8,7 +8,7 @@ Neither site offers price history. This server builds one: **every time someone 
 
 - One Python file, standard library only (no pip installs), SQLite storage
 - Tracks the cheapest price, the average of the 5 cheapest, the median, the offer count, the cheapest seller, and a USD equivalent
-- Visits are rate-limited: one refresh pass at a time, at most every `REFRESH_MINUTES` per listing, with 1.5–3 s between requests to Eldorado. The **↻ Refresh** button forces a pass at most every `REFRESH_COOLDOWN_MINUTES`, for everyone combined
+- Visits are rate-limited: one refresh pass at a time, at most every `REFRESH_MINUTES` per listing, with 1.5–3 s between requests to Eldorado. The **Refresh** button forces a pass at most every `REFRESH_COOLDOWN_MINUTES`, for everyone combined
 - Adding, renaming and deleting listings require `ADMIN_TOKEN`. Viewing is open to everyone.
 - **Comparison groups:** put e.g. "2400 V-Bucks" from Eldorado and from G2G in one group to see both on one chart, with which site is cheapest right now
 - CSV export per listing
@@ -35,7 +35,7 @@ ADMIN_TOKEN=change-me python3 server.py
 
 To run it as a service instead, see `eldorado-tracker.service`.
 
-Then open http://localhost:8095, paste an Eldorado link into the box at the bottom left, and enter the admin token when asked. The browser remembers it.
+Then open http://localhost:8095, paste an Eldorado link into the box at the top, and enter the admin token when asked. The browser remembers it.
 
 ### Make it public with your Cloudflare Tunnel
 
@@ -75,7 +75,7 @@ Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many differe
 | `CURRENCY` | `HUF` | Currency Eldorado quotes prices in (sent as its currency cookie) |
 | `REFRESH_MINUTES` | `10` | A visit refreshes listings older than this |
 | `BACKGROUND_MINUTES` | `0` | `>0` also collects on a timer when nobody visits, for a gap-free graph |
-| `REFRESH_COOLDOWN_MINUTES` | `5` | The page's **↻ Refresh** button re-fetches every listing at once, at most this often. The cooldown is shared by all visitors and enforced by the server |
+| `REFRESH_COOLDOWN_MINUTES` | `5` | The page's **Refresh** button re-fetches every listing at once, at most this often. The cooldown is shared by all visitors and enforced by the server |
 | `ADMIN_TOKEN` | *(empty)* | Required to add, rename or delete. **If empty, anyone can.** |
 | `MAX_LISTINGS` | `50` | Maximum number of tracked listings |
 | `G2G_COUNTRY` | `HU` | Country G2G uses for availability |
@@ -97,7 +97,7 @@ It calls the same internal JSON endpoints the sites' own pages use.
 
 ## Product catalog: track one amount on every site
 
-Click **☰ Browse products** to see every amount of a product, with each site's current cheapest price (the cheapest is in green). **Track on N sites** adds the matching listing on every site that has that amount, together in one category such as "Fortnite V-Bucks 4500".
+Click **Browse products** to see every amount of a product, with each site's current cheapest price (the cheapest is in yellow). **Track on N sites** adds the matching listing on every site that has that amount, together in one category such as "Fortnite V-Bucks 4500".
 
 How the sites are asked:
 - **Eldorado:** the amount list from `/api/library/<gameId>/TopUp/attributes/offers`, the tile prices from `/api/predefinedOffers/topUps/<gameId>/topOffersPrices`

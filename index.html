@@ -3,94 +3,238 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Game market price tracker</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 1l7 7-7 7-7-7z%22 fill=%22%23fbbf24%22/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light dark">
+<title>game market price tracker</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect y=%222%22 width=%2216%22 height=%2212%22 rx=%221.5%22 fill=%22%23ffd60a%22/%3E%3Cpath d=%22M3 5.5h3v6H3zM7.5 5.5H13v6H7.5z%22 fill=%22%23171c18%22/%3E%3C/svg%3E">
 <style>
-  :root { --bg:#0f1116; --panel:#161922; --line:#262a36; --line2:#1d2029; --text:#e8eaf0; --muted:#8b91a1;
-          --min:#60a5fa; --avg:#f59e0b; --med:#a78bfa; --up:#f87171; --down:#4ade80; --accent:#fbbf24; }
+  /* A filled --tag label has one meaning: the cheapest price.
+     Green/red text means price down/up and always comes with an arrow or a sign.
+     A site has one colour: Eldorado yellow, G2G red, FunPay blue, validated for colour-blind separation on
+     --surface in both modes. Light yellow is under 3:1 there, so its lines need their labels and the table view. */
+  :root {
+    color-scheme:light dark;
+    --ground:#dfe4de; --hover:#d3dad2; --surface:#f7f9f6; --sunk:#eaeee9; --ink:#171c18; --muted:#4f5952;
+    --line:#cbd2ca; --ctl:#7f8a82; --grid:#e2e7e1; --tag:#ffd60a; --on-tag:#171c18; --good:#00661a; --bad:#b3261e;
+    --eldorado:#dcab00; --g2g:#d92b2b; --funpay:#257de0; --median:#00957a; --other:#6f7a72;
+  }
+  @media (prefers-color-scheme:dark) { :root {
+    --ground:#202622; --hover:#2b332e; --surface:#2a312c; --sunk:#353d37; --ink:#eaefeb; --muted:#adb7b0;
+    --line:#3f4842; --ctl:#79847c; --grid:#38403a; --good:#6fd47b; --bad:#ff9587;
+    --eldorado:#dfb01c; --g2g:#eb5557; --funpay:#338ced; --median:#00a888; --other:#8f9a92;
+  } }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
-  header { display:flex; align-items:center; gap:14px; padding:14px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
-  header h1 { font-size:17px; margin:0; font-weight:650; }
-  header h1 span { color:var(--accent); }
-  header .us { color:var(--muted); font-size:13px; text-decoration:none; border-bottom:1px dotted #343949; }
-  header .us:hover { color:var(--accent); border-color:var(--accent); }
-  .status { color:var(--muted); font-size:12.5px; margin-left:auto; display:flex; align-items:center; gap:8px; }
-  .pulse { width:8px; height:8px; border-radius:50%; background:var(--muted); }
-  .pulse.on { background:var(--down); animation:p 1s infinite alternate; }
-  @keyframes p { to { opacity:.25 } }
-  body { display:flex; flex-direction:column; height:100vh; } header { flex:none; }
-  main { display:grid; grid-template-columns:330px 1fr; flex:1; min-height:0; }
-  aside { min-height:0; } section { overflow:auto; }
-  aside { border-right:1px solid var(--line); display:flex; flex-direction:column; }
-  .list { flex:1; overflow:auto; }
-  .card { padding:11px 16px; border-bottom:1px solid var(--line2); cursor:pointer; display:grid; grid-template-columns:1fr 84px; gap:4px 10px; }
-  .card:hover { background:#1a1d26; } .card.sel { background:#1f2430; box-shadow:inset 3px 0 var(--accent); }
-  .card .n { font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; grid-column:1/3; }
-  .card .p { font-variant-numeric:tabular-nums; }
-  .card .s { color:var(--muted); font-size:12px; }
-  .card svg { grid-row:2/4; grid-column:2; width:84px; height:34px; align-self:center; }
-  .up { color:var(--up) } .down { color:var(--down) } .err { color:var(--up); font-size:12px; }
-  form.add { padding:12px 16px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:8px; }
-  input { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:8px 10px; font:inherit; width:100%; }
-  button { background:#1f2330; color:var(--text); border:1px solid #343949; border-radius:7px; padding:6px 11px; font:inherit; font-size:13px; cursor:pointer; }
-  button:hover { background:#2a2f3e; } button.on { background:#2b3a5c; border-color:#4a6aa8; }
-  button.primary { white-space:nowrap; background:var(--accent); color:#1b1400; border-color:var(--accent); font-weight:600; }
-  button:disabled { opacity:.5; cursor:wait; }
-  #refreshBtn { font-variant-numeric:tabular-nums; min-width:96px; } #refreshBtn:disabled { cursor:default; }
-  .hint { color:var(--muted); font-size:12px; }
-  section { display:flex; flex-direction:column; min-width:0; padding:16px 22px; gap:12px; }
-  .head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .head h2 { margin:0; font-size:18px; flex:1; min-width:220px; }
-  .head a { color:var(--muted); font-size:13px; }
-  .kpis { display:flex; gap:28px; flex-wrap:wrap; color:var(--muted); font-size:12.5px; }
-  .kpis b { display:block; color:var(--text); font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
-  .chart { position:relative; flex:1; min-height:340px; }
-  .chart svg { width:100%; height:100%; display:block; position:absolute; inset:0; }
-  .tip { position:absolute; pointer-events:none; background:#0b0d12; border:1px solid #343949; border-radius:7px; padding:7px 9px; font-size:12.5px; white-space:nowrap; display:none; z-index:2; }
-  .bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-  .legend { margin-left:auto; display:flex; gap:14px; color:var(--muted); font-size:12.5px; }
-  .legend span::before { content:""; display:inline-block; width:12px; height:3px; border-radius:2px; margin-right:6px; vertical-align:middle; background:var(--c); }
-  .badge { display:inline-block; font-size:10.5px; font-weight:700; letter-spacing:.03em; padding:1px 5px; border-radius:4px; margin-right:6px; vertical-align:1px; }
-  .badge.eldorado { background:#3b2f0a; color:#fbbf24; } .badge.g2g { background:#3a1414; color:#f87171; } .badge.funpay { background:#0f2d3a; color:#38bdf8; }
-  .fp { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px; max-width:900px; }
-  .fp label { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12.5px; }
-  select { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:7px 9px; font:inherit; }
-  .grp { padding:10px 16px; border-bottom:1px solid var(--line2); cursor:pointer; background:#13161e; }
-  .grp:hover { background:#1a1d26; } .grp.sel { background:#1f2430; box-shadow:inset 3px 0 var(--accent); }
-  .grp .n { font-weight:600; } .fold { display:inline-block; width:14px; color:var(--muted); cursor:pointer; }
-  .card.nested { padding-left:32px; background:#12151c; } .card.nested:hover { background:#1a1d26; } .grp .s { color:var(--muted); font-size:12px; }
-  .sect { padding:8px 16px 4px; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
-  table.cmp { border-collapse:collapse; font-size:13px; }
-  table.cmp td, table.cmp th { padding:5px 14px 5px 0; text-align:left; font-variant-numeric:tabular-nums; }
-  table.cat td.best b { color:var(--down); } table.cat a { color:var(--muted); } table.cat td .s { color:var(--muted); font-size:12px; } table.cat tr:hover td { background:#161a23; }
-  table.cmp th { color:var(--muted); font-weight:500; font-size:12px; }
-  .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:7px; vertical-align:-1px; }
-  .empty { color:var(--muted); padding:40px 22px; max-width:560px; line-height:1.6; }
-  @media (max-width:820px) { body { height:auto; display:block; } main { grid-template-columns:1fr; } section { overflow:visible; } aside { border-right:0; border-bottom:1px solid var(--line); max-height:45vh; } }
+  [hidden] { display:none !important; }
+  body { margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--ground); color:var(--ink);
+         font:16px/1.4 "Sofia Sans Semi Condensed","Segoe UI",system-ui,sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  a { color:inherit; text-underline-offset:3px; text-decoration-color:var(--ctl); }
+  a:hover { text-decoration-color:currentColor; }
+  .vh { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .muted { color:var(--muted); }
+  .up, .err { color:var(--bad); } .down { color:var(--good); }
+  .num { font-variant-numeric:tabular-nums; }
+
+  .btn { background:transparent; border:1px solid var(--ctl); border-radius:4px; padding:6px 12px; line-height:1.3; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
+  .btn:hover { background:var(--hover); }
+  .btn:active { transform:translateY(1px); }
+  .btn:disabled { opacity:.6; cursor:default; transform:none; background:transparent; }
+  .btn.primary { background:var(--ink); border-color:var(--ink); color:var(--surface); font-weight:600; }
+  .btn.primary:hover { opacity:.87; }
+  .btn.danger { background:var(--bad); border-color:var(--bad); color:var(--surface); font-weight:600; }
+  .field { background:var(--surface); border:1px solid var(--ctl); border-radius:4px; padding:6px 10px; line-height:1.3; width:100%; min-width:0; }
+  .field::placeholder { color:var(--muted); opacity:1; }
+
+  /* top bar */
+  header { flex:none; display:flex; align-items:center; gap:10px 20px; padding:12px 20px; flex-wrap:wrap; }
+  header h1 { font-size:19px; font-weight:800; line-height:1.2; margin:0; width:322px; }
+  #addForm { flex:1 1 200px; display:flex; gap:8px; max-width:660px; }
+  #addMsg { flex-basis:100%; order:9; padding-left:342px; font-size:15px; }
+  #addMsg:empty { display:none; }
+  #currency, #currency[hidden] + #refreshBtn { margin-left:auto; }
+  #currency button:not([aria-pressed=true]):hover { background:var(--hover); }
+  #refreshBtn { min-width:112px; font-variant-numeric:tabular-nums; }
+
+  main { flex:1; min-height:0; display:grid; grid-template-columns:342px minmax(0,1fr); }
+
+  /* list of tracked things */
+  aside { min-height:0; display:flex; flex-direction:column; }
+  .list { flex:1; min-height:0; overflow:auto; padding:0 0 16px 12px; scrollbar-width:thin; }
+  .row { --hole:var(--ground); display:block; width:100%; text-align:left; background:none; border:0; border-radius:6px 0 0 6px; padding:7px 14px 7px 10px; cursor:pointer; }
+  .row:hover { background:var(--hover); --hole:var(--hover); }
+  .row.sel { background:var(--surface); --hole:var(--surface); }
+  .row:focus-visible { outline-offset:-2px; }
+  .cat + .cat, .cat + .loose, .loose { margin-top:14px; }
+  .cathead { position:relative; }
+  .cathead .row { padding-left:34px; }
+  .fold { position:absolute; left:4px; top:5px; z-index:1; width:28px; height:28px; padding:0; border:0; border-radius:4px; background:none; cursor:pointer; display:grid; place-items:center; color:var(--muted); }
+  .fold svg { width:10px; height:10px; transition:transform .15s; }
+  .fold[aria-expanded=false] svg { transform:rotate(-90deg); }
+  .catname { font-weight:700; font-size:17px; line-height:1.25; overflow-wrap:anywhere; }
+  .catbest { display:flex; align-items:baseline; gap:7px; margin-top:3px; }
+  .tag { display:inline-block; background:var(--tag); color:var(--on-tag); border-radius:2px; padding:0 6px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .item { display:grid; grid-template-columns:18px minmax(0,1fr) auto 84px; column-gap:6px; align-items:center; }
+  .cat .item { padding-left:36px; }
+  .item .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .item .price { grid-column:3/5; text-align:right; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .item .sub { grid-column:2/4; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; color:var(--muted); }
+  .item .sub.full { grid-column:2/5; }
+  .item .spark { grid-column:4; justify-self:end; width:84px; height:22px; overflow:visible; }
+  .loose > h2 { margin:0; padding:0 10px 2px; font-size:15px; font-weight:600; color:var(--muted); }
+  .foot { flex:none; padding:10px 22px 14px; font-size:14px; line-height:1.35; color:var(--muted); display:grid; gap:4px; }
+  .foot .status { display:flex; gap:8px; }
+  .pulse { flex:none; width:8px; height:8px; margin-top:6px; border-radius:50%; background:var(--ctl); }
+  .pulse.on { background:var(--good); animation:pulse 1s infinite alternate; }
+  @keyframes pulse { to { opacity:.25; } }
+
+  /* site marks */
+  .glyph { width:14px; height:14px; flex:none; vertical-align:-1.5px; overflow:visible; }
+  .site { white-space:nowrap; } .site .glyph { margin-right:6px; }
+
+  /* what the other sites charge on top of the cheapest, same scale in every category */
+  .over { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:center; margin-top:4px; font-size:13px; color:var(--muted); }
+  .over .track { position:relative; height:16px; margin:0 7px; }
+  .over .track::before { content:""; position:absolute; left:-7px; right:-7px; top:7px; height:2px; border-radius:1px; background:var(--ctl); opacity:.55; }
+  .over .glyph, .axis .glyph { position:absolute; top:50%; transform:translate(-50%,-50%); stroke:var(--ground); stroke-width:2px; paint-order:stroke; }
+  .row:hover .over .glyph { stroke:var(--hover); } .row.sel .over .glyph { stroke:var(--surface); }
+
+  /* detail sheet */
+  #detail { min-width:0; overflow:auto; background:var(--surface); border-radius:10px 0 0 0; padding:18px 28px 18px; display:flex; flex-direction:column; gap:16px; }
+  #detail > * { flex:none; }
+  #detail[aria-busy=true] { opacity:.6; }
+  #detail:focus { outline:none; }
+  .head { display:flex; gap:8px 16px; align-items:center; flex-wrap:wrap; }
+  .head h2 { margin:0; font-size:26px; line-height:1.15; font-weight:700; flex:1 1 300px; min-width:0; overflow-wrap:anywhere; }
+  .head h2 .glyph { width:19px; height:19px; vertical-align:-1px; margin-right:8px; }
+  .head small { font-size:16px; font-weight:400; color:var(--muted); margin-left:6px; white-space:nowrap; }
+  .actions { display:flex; gap:8px; margin-left:auto; flex-wrap:wrap; align-items:center; }
+  .filters { display:flex; gap:8px 18px; flex-wrap:wrap; align-items:center; }
+  .seg { display:inline-flex; border:1px solid var(--ctl); border-radius:4px; overflow:hidden; }
+  .seg button { border:0; background:none; padding:5px 13px; line-height:1.3; cursor:pointer; }
+  .seg button + button { border-left:1px solid var(--ctl); }
+  .seg button:hover { background:var(--sunk); }
+  .seg button[aria-pressed=true] { background:var(--ink); color:var(--surface); font-weight:600; }
+  .seg button:focus-visible { outline-offset:-4px; outline-color:currentColor; }
+
+  /* the shelf label: the answer */
+  .answer { display:flex; align-items:stretch; flex-wrap:wrap; gap:14px 24px; }
+  .label { display:flex; flex-direction:column; justify-content:center; background:var(--sunk); border-radius:4px; padding:11px 20px 10px 18px; min-width:200px; }
+  .label.best { background:var(--tag); color:var(--on-tag); }
+  .label .amt { display:flex; align-items:flex-start; font-size:64px; font-weight:800; line-height:.86; }
+  .label .cur { font-size:22px; font-weight:700; line-height:1; margin:2px 0 0 6px; }
+  .label .what { font-size:16px; font-weight:600; line-height:1.2; margin-top:9px; }
+  .verdict { flex:1 1 340px; align-self:center; max-width:62ch; }
+  .verdict h3 { margin:0 0 3px; font-size:21px; line-height:1.25; font-weight:700; text-wrap:balance; }
+  .verdict p { margin:0; text-wrap:pretty; }
+  .note { margin:0; max-width:75ch; }
+
+  .where { max-width:420px; margin-top:12px; font-size:14px; font-variant-numeric:tabular-nums; }
+  .where .track { position:relative; height:18px; margin:0 8px; }
+  .where .track::before { content:""; position:absolute; inset:6px -8px; border-radius:3px; background:var(--c); opacity:.28; }
+  .where .glyph { position:absolute; top:50%; width:16px; height:16px; transform:translate(-50%,-50%); stroke:var(--surface); stroke-width:2px; paint-order:stroke; }
+  .where .ends { display:flex; justify-content:space-between; gap:20px; }
+
+  .facts { display:flex; flex-wrap:wrap; gap:10px 34px; margin:0; }
+  .facts dt { color:var(--muted); font-size:15px; } .facts dd { margin:0; font-size:18px; font-weight:600; }
+
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; }
+  th { text-align:left; font-weight:400; color:var(--muted); font-size:15px; white-space:nowrap; padding:0 22px 6px 0; vertical-align:bottom; }
+  td { padding:6px 22px 6px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  th:last-child, td:last-child { padding-right:0; }
+  td.wrap { white-space:normal; min-width:240px; line-height:1.3; } td.wrap a { font-size:15px; color:var(--muted); } td.wrap a:hover { color:var(--ink); } td.wrap .site { display:block; font-weight:600; } td.wrap a { margin-left:20px; display:inline-block; }
+  td.r, th.r { text-align:right; }
+  .cmp .best { font-weight:700; }
+  .axis { position:relative; min-width:170px; width:26%; padding:0; }
+  th.axis { height:22px; } .axis .tick { position:absolute; bottom:6px; transform:translateX(-50%); font-variant-numeric:tabular-nums; }
+  .axis .gl { position:absolute; top:0; bottom:0; width:1px; background:var(--grid); }
+  .axis .in { position:absolute; inset:0 30px 0 12px; } th.axis .in { inset:0 30px 0 12px; }
+  .axis .span { position:absolute; top:50%; height:6px; margin-top:-3px; border-radius:3px; background:var(--c); opacity:.32; }
+  .axis .glyph { stroke:var(--surface); width:16px; height:16px; }
+
+  /* chart */
+  figure { margin:0; display:flex; flex-direction:column; gap:8px; }
+  #detail > figure.grow { flex:1 0 auto; min-height:350px; }
+  figcaption { display:flex; align-items:center; gap:6px 18px; flex-wrap:wrap; }
+  figcaption .ttl { font-weight:600; font-size:17px; }
+  figcaption .plain { margin-left:auto; }
+  .plain { background:none; border:0; padding:2px 0; cursor:pointer; text-decoration:underline; text-decoration-color:var(--ctl); text-underline-offset:3px; }
+  .plain:hover { text-decoration-color:currentColor; }
+  .legend { display:flex; gap:2px 6px; flex-wrap:wrap; margin-left:-8px; }
+  .legend button { display:inline-flex; align-items:center; gap:7px; text-align:left; background:none; border:0; border-radius:4px; padding:3px 8px; cursor:pointer; color:var(--muted); font-size:15px; line-height:1.25; }
+  .legend button:hover { background:var(--sunk); color:var(--ink); }
+  .legend button[aria-pressed=false] { text-decoration:line-through; }
+  .legend button[aria-pressed=false] svg { opacity:.35; }
+  .legend svg { flex:none; width:24px; height:14px; overflow:visible; }
+  .chart { position:relative; flex:1; min-height:280px; }
+  .chart > svg { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:pan-y; border-radius:2px; overflow:visible; }
+  .chart text { fill:var(--muted); font-size:14px; font-variant-numeric:tabular-nums; }
+  .chart text.end { fill:var(--ink); }
+  .tip { position:absolute; z-index:2; pointer-events:none; background:var(--surface); border:1px solid var(--ctl); border-radius:4px; padding:8px 11px; font-size:15px; line-height:1.35; max-width:min(340px,100%); }
+  .tip .time { color:var(--muted); margin-bottom:2px; }
+  .tip .r { display:grid; grid-template-columns:14px auto minmax(0,1fr); gap:0 8px; align-items:baseline; }
+  .tip .r i { width:14px; height:0; border-top:2px solid var(--k,transparent); align-self:center; }
+  .tip .r b { font-variant-numeric:tabular-nums; white-space:nowrap; } .tip .r span { color:var(--muted); overflow-wrap:anywhere; }
+  .empty { color:var(--muted); max-width:60ch; } .empty h2 { color:var(--ink); margin:0 0 6px; font-size:22px; line-height:1.2; } .empty p { margin:0 0 10px; }
+  .list .empty { padding:4px 22px 0 10px; }
+
+  .fp { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:16px; max-width:940px; }
+  .fp label { display:grid; gap:4px; font-weight:600; align-content:start; } .fp select { font-weight:400; }
+  .inline { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap; }
+  .inline .field { width:auto; }
+
+  dialog { border:0; border-radius:8px; padding:22px 24px; width:min(440px,calc(100vw - 32px)); background:var(--surface); color:var(--ink); box-shadow:0 12px 50px rgb(10 20 12 / .35); }
+  dialog::backdrop { background:rgb(15 22 17 / .5); }
+  dialog h2 { margin:0 0 6px; font-size:21px; line-height:1.2; overflow-wrap:anywhere; } dialog p { margin:0 0 14px; color:var(--muted); overflow-wrap:anywhere; }
+  dialog label { display:grid; gap:4px; font-weight:600; } dialog .field { font-weight:400; }
+  dialog .choices { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  dialog .choices button { padding:3px 9px; font-size:15px; white-space:normal; text-align:left; }
+  dialog .inline { justify-content:flex-end; margin-top:20px; }
+  #toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:5; width:max-content; max-width:min(560px,calc(100vw - 32px)); background:var(--ink); color:var(--surface); border-radius:4px; padding:9px 16px; }
+  #toast:empty { display:none; }
+
+  @media (max-width:1140px) { .actions { margin-left:0; } }
+  @media (max-width:1080px) { header h1 { width:auto; } #addMsg { padding-left:0; } }
+  @media (max-width:820px) {
+    body { height:auto; min-height:100dvh; } main { display:block; }
+    header { padding:12px 16px; } header h1 { flex:1 1 auto; } #addForm { order:3; flex-basis:100%; } #browseBtn { order:4; } #currency { order:4; } #addMsg { order:5; }
+    aside { max-height:52vh; } .list { padding-right:12px; } .row { border-radius:6px; } .foot { padding:10px 16px 14px; }
+    #detail { border-radius:10px 10px 0 0; overflow:visible; padding:20px 16px 28px; scroll-margin-top:8px; }
+    .head h2 { font-size:23px; } .label { flex:1 1 100%; }
+    .cmp .axis, .cmp .opt { display:none; }
+    #detail > figure.grow { min-height:420px; }
+  }
+  @media (max-width:480px) { .cmp td, .cmp th { padding-right:12px; } td.wrap { min-width:130px; } }
+  @media (prefers-reduced-motion:reduce) { .pulse.on { animation:none; } .fold svg { transition:none; } .btn:active { transform:none; } }
 </style>
+<!-- Sofia Sans Semi Condensed, latin subset, weights 400-800. Copyright 2019 The Sofia Sans Project Authors
+     (https://github.com/lettersoup/Sofia-Sans), SIL Open Font License 1.1 (https://openfontlicense.org). Embedded so the page stays one file. -->
+<style>@font-face{font-family:"Sofia Sans Semi Condensed";font-weight:400 800;src:url(data:font/woff2;base64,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) format("woff2")}</style>
 </head>
 <body>
 <header>
-  <h1><span>◆</span> Game market price tracker</h1>
-  <a class="us" href="https://github.com/gabors0/game-site-price-tracker/blob/main/userscript/eldorado-price-tracker.user.js" target="_blank" rel="noopener" title="Browser userscript that records the prices you see while browsing Eldorado, G2G and FunPay">Get the userscript ↗</a>
-  <div class="status"><span class="pulse" id="pulse"></span><span id="statusText">loading…</span></div>
-  <button id="refreshBtn" disabled>↻ Refresh</button>
+  <h1>game market price tracker</h1>
+  <form id="addForm">
+    <label class="vh" for="addUrl">Link to track</label>
+    <input class="field" id="addUrl" placeholder="Paste an Eldorado, G2G or FunPay link" autocomplete="off" inputmode="url">
+    <button class="btn primary" id="addBtn">Track it</button>
+  </form>
+  <button type="button" class="btn" id="browseBtn" title="See every amount of a product and track it on every site at once">Browse products</button>
+  <div class="seg" id="currency" role="group" aria-label="Show prices in" hidden></div>
+  <button type="button" class="btn" id="refreshBtn" disabled>Refresh</button>
+  <div id="addMsg" role="status"></div>
 </header>
 <main>
-  <aside>
+  <aside aria-label="Tracked prices">
     <div class="list" id="list"></div>
-    <div style="padding:12px 16px 0;border-top:1px solid var(--line)"><button type="button" id="browseBtn" style="width:100%">☰ Browse products (track on every site at once)</button></div>
-    <form class="add" id="addForm" style="border-top:0">
-      <input id="addUrl" placeholder="Paste an Eldorado, G2G or FunPay link" autocomplete="off">
-      <div style="display:flex;gap:8px;align-items:center">
-        <button class="primary" id="addBtn">Track it</button>
-        <span class="hint" id="addMsg">a V-Bucks amount, a gold server…</span>
-      </div>
-    </form>
+    <div class="foot">
+      <div class="status" role="status"><span class="pulse" id="pulse"></span><span id="statusText">Loading…</span></div>
+      <a href="https://github.com/gabors0/game-site-price-tracker/blob/main/userscript/eldorado-price-tracker.user.js" target="_blank" rel="noopener" title="Browser userscript that records the prices you see while browsing Eldorado, G2G and FunPay">Get the userscript</a>
+    </div>
   </aside>
-  <section id="detail"><div class="empty">Loading…</div></section>
+  <section id="detail" tabindex="-1" aria-label="Details"><div class="empty">Loading…</div></section>
 </main>
+<div id="toast" role="status"></div>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -101,23 +245,86 @@ const fmt = (n) => {
 };
 const ago = (t) => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
 const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const SITE = { eldorado: 'Eldorado', g2g: 'G2G', funpay: 'FunPay' };
-const badge = (site) => `<span class="badge ${esc(site)}">${esc(SITE[site] || site)}</span>`;
-const PALETTE = ['#60a5fa', '#f87171', '#4ade80', '#f59e0b', '#a78bfa', '#2dd4bf', '#f472b6'];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 
+// ---------------------------------------------------------------- site identity
+// A site keeps one colour and one shape everywhere: list, tables, lines, tooltip.
+const SITE = { eldorado: 'Eldorado', g2g: 'G2G', funpay: 'FunPay' };
+const siteName = (s) => SITE[s] || s;
+const SHAPE = {
+  eldorado: 'M0-6.4 6.4 0 0 6.4-6.4 0Z', g2g: 'M-4.9-4.9H4.9V4.9H-4.9Z', funpay: 'M0-5.5A5.5 5.5 0 1 1 0 5.5 5.5 5.5 0 1 1 0-5.5Z',
+};
+const shapeOf = (site) => SHAPE[site] || SHAPE.funpay;
+const siteColor = (site) => SITE[site] ? `var(--${site})` : 'var(--other)';
+// variant tells listings of one site apart without changing its colour: 0 filled, 1 hollow, 2+ hollow with a core
+const DASH = ['', '9 5', '2 5'];
+const dashOf = (variant) => DASH[Math.min(variant || 0, 2)];
+const shapePaths = (d, color, variant = 0) => `<path d="${d}" fill="${color}"/>${variant ? `<path d="${d}" transform="scale(.56)" fill="var(--hole,var(--surface))" stroke="none"/>` : ''}${variant > 1 ? `<path d="${d}" transform="scale(.26)" fill="${color}" stroke="none"/>` : ''}`;
+const glyph = (site, variant = 0, style = '') => `<svg class="glyph" viewBox="-7 -7 14 14" aria-hidden="true" style="${style}">${shapePaths(shapeOf(site), siteColor(site), variant)}</svg>`;
+const siteLabel = (site, variant) => `<span class="site">${glyph(site, variant)}${esc(siteName(site))}</span>`;
+// Which listings of a category repeat a site. Follows the listing (oldest first), not its price rank.
+function variantsOf(members) {
+  const seen = {}, out = new Map();
+  for (const l of [...members].sort((a, b) => a.id - b.id)) out.set(l.id, (seen[l.site] = (seen[l.site] ?? -1) + 1));
+  return out;
+}
+const groupMembers = (l) => (l.group && groups().get(l.group)) || [l];
+const variantOf = (l) => variantsOf(groupMembers(l)).get(l.id);
+
+// ---------------------------------------------------------------- state
 // selection: "l:<id>" = one listing, "g:<name>" = category (same product on several sites)
 // median off by default: it's often far above the cheapest offers and flattens the line that matters
 const hidden = new Set(JSON.parse(localStorage.getItem('eptHidden') || '["median"]'));
-let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = 'native';
+const hiddenLines = new Set(); // listings switched off in a category chart, until reload
+let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = localStorage.getItem('eptCurrency') === 'usd' ? 'usd' : 'native', asTable = false;
 const token = () => localStorage.getItem('eptToken') || '';
 const groups = () => { const m = new Map(); for (const l of state.listings) if (l.group) (m.get(l.group) || m.set(l.group, []).get(l.group)).push(l); return m; };
-let picking = false; // FunPay filter picker open: background reloads must not wipe it
-const select = (s) => { picking = false; sel = s; history.replaceState(null, '', '#' + encodeURIComponent(s)); render(); };
+let picking = false; // FunPay picker or product browser open: background reloads must not wipe it
+let view = 0;        // bumped whenever the detail view changes, so slow answers for an old view are dropped
+const narrow = () => matchMedia('(max-width:820px)').matches;
+const select = (s) => {
+  picking = false; sel = s; history.replaceState(null, '', '#' + encodeURIComponent(s));
+  render().catch(showError);
+  if (narrow()) $('#detail').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+};
+
+// What a listing costs now, in a currency the whole category shares (mixed currencies fall back to USD)
+const mixed = (ls) => new Set(ls.map((l) => l.currency).filter(Boolean)).size > 1;
+const nowIn = (usd) => (l) => l.last ? (usd ? l.last.min_usd : l.last.min) : null;
+// The currency toggle: USD when it's chosen and every priced listing in here has a USD price
+const useUsd = (ls) => field === 'usd' && ls.some((l) => l.last) && ls.every((l) => !l.last || l.last.min_usd > 0);
+const compareIn = (ls) => nowIn(mixed(ls) || useUsd(ls));
+const shown = (l) => useUsd([l]) ? `${fmt(l.last.min_usd)} USD` : `${fmt(l.last.min)} ${l.currency}`;
+const byPrice = (price) => (a, b) => (price(a) ?? Infinity) - (price(b) ?? Infinity);
+const sameUnit = (ls) => new Set(ls.map((l) => l.unit || '')).size <= 1;
+
+let toastTimer;
+function say(text) { $('#toast').textContent = text; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 7000); }
+
+// One dialog for everything that used to be a browser prompt. Resolves to the text, or null when cancelled.
+function ask({ title, text = '', label, value = '', type = 'text', choices = [], ok, danger }) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog'); d.setAttribute('aria-labelledby', 'askTitle');
+    d.innerHTML = `<form method="dialog"><h2 id="askTitle">${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
+      ${label ? `<label>${esc(label)}<input class="field" type="${type}" autocomplete="off" value="${esc(value)}"></label>` : ''}
+      ${choices.length ? `<div class="choices">${choices.map((c) => `<button type="button" class="btn" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
+      <div class="inline"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" value="ok">${esc(ok)}</button></div></form>`;
+    document.body.append(d);
+    const input = $('input', d);
+    d.querySelectorAll('[data-choice]').forEach((b) => b.onclick = () => { input.value = b.dataset.choice; input.focus(); });
+    $('[data-cancel]', d).onclick = () => d.close('');
+    d.onclose = () => { d.remove(); resolve(d.returnValue === 'ok' ? (input ? input.value : '') : null); };
+    d.showModal();
+    if (input) input.select(); else $('[data-cancel]', d).focus();
+  });
+}
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token(), ...(opts.headers || {}) } });
+  const sent = token();
+  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': sent, ...(opts.headers || {}) } });
   if (res.status === 401) {
-    const t = prompt('Admin token (set as ADMIN_TOKEN on the server):');
+    const t = await ask({ title: 'Admin token needed', text: (sent ? 'The saved token was not accepted. ' : '') + 'It is the ADMIN_TOKEN set on the server. This browser remembers it.', label: 'Admin token', type: 'password', ok: 'Continue' });
     if (t) { localStorage.setItem('eptToken', t); return api(path, opts); }
   }
   const body = await res.json().catch(() => ({}));
@@ -131,14 +338,32 @@ async function load(visit) {
   state = await api('/api/listings' + (visit ? '?visit=1' : ''));
   const valid = (s) => s && ((s.startsWith('l:') && state.listings.some((l) => 'l:' + l.id === s)) || (s.startsWith('g:') && groups().has(s.slice(2))));
   if (!valid(sel)) sel = groups().size ? 'g:' + [...groups().keys()][0] : state.listings[0] ? 'l:' + state.listings[0].id : null;
-  await render();
   const c = state.config;
   $('#pulse').classList.toggle('on', state.refreshing);
-  $('#statusText').textContent = state.refreshing ? 'fetching fresh prices…'
-    : `Prices refresh when someone visits (max every ${c.refresh_minutes} min)` + (c.background_minutes > 0 ? ` + every ${c.background_minutes} min automatically` : '');
+  $('#statusText').textContent = state.refreshing ? 'Fetching fresh prices…'
+    : `Prices refresh when someone visits, at most every ${c.refresh_minutes} min` + (c.background_minutes > 0 ? `, and automatically every ${c.background_minutes} min.` : '.');
   cooldownUntil = Date.now() + (state.cooldown_left || 0) * 1000;
-  paintRefresh();
-  if (state.refreshing) setTimeout(() => load(false), 4000);
+  paintRefresh(); paintCurrency();
+  if (state.refreshing) setTimeout(() => load(false).catch(showError), 4000);
+  await render();
+}
+function showError(e) {
+  $('#pulse').classList.remove('on');
+  $('#statusText').textContent = 'Server error: ' + e.message;
+  if (state.listings.length) return;
+  $('#detail').innerHTML = `<div class="empty"><h2>Can't load the prices</h2><p>The tracker server answered: ${esc(e.message)}. Check that it's running, then try again.</p><button class="btn primary" id="retry">Try again</button></div>`;
+  $('#retry').onclick = () => load(true).catch(showError);
+}
+
+// One currency for the whole page. Hidden when there's nothing to switch between.
+function paintCurrency() {
+  const native = [...new Set(state.listings.map((l) => l.currency).filter((c) => c && c !== 'USD'))], el = $('#currency');
+  el.hidden = !native.length;
+  keepFocus(el, () => {
+    el.innerHTML = [['native', native.length === 1 ? native[0] : 'Local', native.length === 1 ? `Show prices in ${native[0]}` : "Show each price in its site's currency"], ['usd', 'USD', 'Show prices in USD']]
+      .map(([f, text, title]) => `<button type="button" data-f="${f}" data-k="${f}" aria-pressed="${field === f}" title="${esc(title)}">${esc(text)}</button>`).join('');
+  });
+  el.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { field = b.dataset.f; localStorage.setItem('eptCurrency', field); paintCurrency(); render().catch(showError); });
 }
 
 // Refresh button: the server keeps one cooldown for everyone, the page just shows it.
@@ -146,247 +371,423 @@ let cooldownUntil = 0;
 function paintRefresh() {
   const b = $('#refreshBtn'), left = Math.ceil((cooldownUntil - Date.now()) / 1000);
   b.disabled = !!state.refreshing || left > 0;
-  b.textContent = state.refreshing ? '↻ Fetching…' : left > 0 ? `↻ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '↻ Refresh';
+  b.textContent = state.refreshing ? 'Fetching…' : left > 0 ? `Refresh in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Refresh';
   b.title = left > 0 ? 'Someone refreshed recently. The button unlocks when the timer runs out.'
     : `Fetch fresh prices for every listing now (at most every ${state.config.refresh_cooldown_minutes ?? 5} min)`;
 }
-setInterval(() => state.config && paintRefresh(), 1000);
+setInterval(() => state.config.refresh_minutes != null && paintRefresh(), 1000);
 $('#refreshBtn').onclick = async () => {
   $('#refreshBtn').disabled = true;
   try { await api('/api/refresh', { method: 'POST' }); } catch { /* 409/429: the reloaded state shows why */ }
-  load(false).catch((e) => { $('#statusText').textContent = 'Server error: ' + e.message; });
+  load(false).catch(showError);
 };
 
-function spark(points) {
-  if (points.length < 2) return '<svg></svg>';
-  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) || 1;
-  const d = points.map((p, i) => (i ? 'L' : 'M') + ((p[0] - x0) / (x1 - x0 || 1) * 82 + 1).toFixed(1) + ',' + (32 - (p[1] - y0) / (y1 - y0 || 1) * 30).toFixed(1)).join('');
-  const color = ys[ys.length - 1] > ys[0] ? 'var(--up)' : ys[ys.length - 1] < ys[0] ? 'var(--down)' : 'var(--muted)';
-  return `<svg viewBox="0 0 84 34"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`;
+// Redrawing replaces the markup: put keyboard focus back on the same control afterwards.
+function keepFocus(root, draw) {
+  const a = document.activeElement, key = root.contains(a) && a.dataset?.k;
+  draw();
+  if (key) [...root.querySelectorAll('[data-k]')].find((el) => el.dataset.k === key)?.focus({ preventScroll: true });
 }
 
+// ---------------------------------------------------------------- list
+function spark(points, l, variant) {
+  if (points.length < 2) return '<span></span>';
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const X = (t) => (t - x0) / (x1 - x0 || 1) * 74 + 1, Y = (v) => 19 - (v - y0) / (y1 - y0 || 1) * 16;
+  const d = points.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('');
+  const e = points[points.length - 1];
+  return `<svg class="spark" viewBox="0 0 84 22" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--ctl)" stroke-width="1.25" stroke-linejoin="round"/><g transform="translate(${X(e[0])} ${Y(e[1])}) scale(.72)">${shapePaths(shapeOf(l.site), siteColor(l.site), variant)}</g></svg>`;
+}
+const changeHtml = (ch) => ch == null ? '' : Math.abs(ch) < 0.05 ? 'no change in 24 h, '
+  : `<span class="${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%</span> in 24 h, `;
 // Sidebar: one block per category (a category = listings of the same product on different sites),
 // each showing its listings nested underneath; uncategorised listings at the bottom.
 const collapsed = new Set(JSON.parse(localStorage.getItem('eptCollapsed') || '[]'));
-function listingCard(l, nested) {
-  const ch = l.change_24h;
-  const chs = ch == null ? '' : `<span class="${ch > 0 ? 'up' : ch < 0 ? 'down' : ''}">${ch > 0 ? '+' : ''}${ch.toFixed(1)}%</span> 24h · `;
+function listingRow(l, nested, variant) {
+  const on = sel === 'l:' + l.id;
+  const status = `${changeHtml(l.change_24h)}${l.last_error ? `<span class="err">⚠\uFE0E error</span>` : ago(l.last?.t)}`;
   // inside a category the category name already says what it is, so lead with the site
-  const label = nested ? `${badge(l.site)}<span style="color:var(--muted)">${esc(l.name)}</span>` : `${badge(l.site)}${esc(l.name)}`;
-  return `<div class="card ${nested ? 'nested' : ''} ${sel === 'l:' + l.id ? 'sel' : ''}" data-sel="l:${l.id}">
-    <div class="n" title="${esc(l.name)}">${label}</div>
-    <div class="p">${l.last ? fmt(l.last.min) + ' ' + esc(l.currency) : '–'} <span class="s">${esc(l.unit)}</span></div>
-    ${spark(l.spark)}
-    <div class="s">${chs}${l.last_error ? '<span class="err">⚠ error</span>' : ago(l.last?.t)}</div>
-  </div>`;
+  return `<button class="row item ${on ? 'sel' : ''}" data-sel="l:${l.id}" data-k="l:${l.id}" ${on ? 'aria-current="true"' : ''} title="${esc(l.name)}">
+    ${glyph(l.site, variant)}<span class="name">${esc(nested ? siteName(l.site) : l.name)}</span>
+    <span class="price">${l.last ? esc(shown(l)) : '–'}${l.unit ? ` <span class="muted">${esc(l.unit)}</span>` : ''}</span>
+    <span class="sub full">${nested ? esc(l.name) : esc(siteName(l.site))}</span>
+    <span class="sub">${status}</span>${spark(l.spark, l, variant)}</button>`;
 }
+// How much more each other listing costs than the cheapest. Same scale in every category, so distances compare.
+function overRail(ls, price, scale, variants) {
+  const live = ls.filter((l) => price(l) != null), best = Math.min(...live.map(price));
+  if (live.length < 2 || !best || !sameUnit(ls)) return '';
+  const pct = (l) => (price(l) / best - 1) * 100;
+  const text = live.map((l) => `${siteName(l.site)} ${pct(l) ? '+' + pct(l).toFixed(1) + '%' : 'cheapest'}`).join(', ');
+  return `<span class="over" title="${esc(text)}"><span class="track">${[...live].sort((a, b) => price(b) - price(a)).map((l) => glyph(l.site, variants.get(l.id), `left:${Math.min(100, pct(l) / scale * 100).toFixed(1)}%`)).join('')}</span><span class="num">+${scale}%</span></span>`;
+}
+let scrolledTo; // selection last scrolled into view
 function renderList() {
-  const gs = groups();
+  const gs = [...groups()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+  const premium = gs.flatMap(([, ls]) => { const p = ls.map(compareIn(ls)).filter((v) => v > 0); return p.length > 1 && sameUnit(ls) ? [(Math.max(...p) / Math.min(...p) - 1) * 100] : []; });
+  const scale = [5, 10, 15, 25, 50, 100, 200, 500].find((s) => s >= Math.max(0, ...premium)) || 1000;
   let html = '';
-  for (const [name, ls] of [...gs].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
-    const live = ls.filter((l) => l.last);
-    const cmp = (l) => (new Set(ls.map((x) => x.currency)).size > 1 ? l.last.min_usd : l.last.min);
-    const best = [...live].sort((a, b) => cmp(a) - cmp(b))[0];
-    const open = !collapsed.has(name);
-    html += `<div class="grp ${sel === 'g:' + name ? 'sel' : ''}" data-sel="g:${esc(name)}">
-      <div class="n"><span class="fold" data-fold="${esc(name)}">${open ? '▾' : '▸'}</span> ${esc(name)}</div>
-      <div class="s">${ls.length} site${ls.length === 1 ? '' : 's'}${best ? ` · cheapest: <b style="color:var(--text)">${fmt(best.last.min)} ${esc(best.currency)}</b> on ${esc(SITE[best.site] || best.site)}` : ''}</div></div>`;
-    if (open) html += [...ls].sort((a, b) => (a.last ? cmp(a) : Infinity) - (b.last ? cmp(b) : Infinity)).map((l) => listingCard(l, true)).join('');
+  for (const [name, ls] of gs) {
+    const price = compareIn(ls), variants = variantsOf(ls), sorted = [...ls].sort(byPrice(price));
+    const best = sorted[0]?.last ? sorted[0] : null;
+    const open = !collapsed.has(name), on = sel === 'g:' + name;
+    html += `<div class="cat"><div class="cathead">
+      <button class="fold" data-fold="${esc(name)}" data-k="f:${esc(name)}" aria-expanded="${open}" aria-label="Listings in ${esc(name)}"><svg viewBox="0 0 10 10"><path d="M1 3 5 7.5 9 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button class="row ${on ? 'sel' : ''}" data-sel="g:${esc(name)}" data-k="g:${esc(name)}" ${on ? 'aria-current="true"' : ''}>
+        <div class="catname">${esc(name)}</div>
+        <div class="catbest">${best ? `<span class="${sameUnit(ls) ? 'tag' : 'num'}">${esc(shown(best))}</span><span class="muted">${ls.length > 1 ? `on ${esc(siteName(best.site))}, ${count(new Set(ls.map((l) => l.site)).size, 'site')}` : `on ${esc(siteName(best.site))}`}</span>` : `<span class="muted">No price yet</span>`}</div>
+        ${overRail(ls, price, scale, variants)}
+      </button></div>${open ? sorted.map((l) => listingRow(l, true, variants.get(l.id))).join('') : ''}</div>`;
   }
   const loose = state.listings.filter((l) => !l.group);
-  if (gs.size && loose.length) html += '<div class="sect">Uncategorised</div>';
-  html += loose.map((l) => listingCard(l, false)).join('');
-  if (!state.listings.length) html = '<div class="empty">Nothing tracked yet. Paste an Eldorado, G2G or FunPay link below.</div>';
-  $('#list').innerHTML = html;
-  document.querySelectorAll('[data-fold]').forEach((el) => el.onclick = (e) => {
-    e.stopPropagation(); const n = el.dataset.fold; collapsed.has(n) ? collapsed.delete(n) : collapsed.add(n);
+  if (loose.length) html += `<div class="loose">${gs.length ? '<h2>Uncategorised</h2>' : ''}${loose.map((l) => listingRow(l, false, 0)).join('')}</div>`;
+  if (!state.listings.length) html = '<div class="empty">Nothing tracked yet. Paste an Eldorado, G2G or FunPay link above, or browse products.</div>';
+  const list = $('#list');
+  keepFocus(list, () => { list.innerHTML = html; });
+  list.querySelectorAll('[data-fold]').forEach((el) => el.onclick = () => {
+    const n = el.dataset.fold; collapsed.has(n) ? collapsed.delete(n) : collapsed.add(n);
     localStorage.setItem('eptCollapsed', JSON.stringify([...collapsed])); renderList();
   });
-  document.querySelectorAll('[data-sel]').forEach((el) => el.onclick = () => select(el.dataset.sel));
+  list.querySelectorAll('[data-sel]').forEach((el) => el.onclick = () => select(el.dataset.sel));
+  if (scrolledTo !== sel) { scrolledTo = sel; if (!narrow()) $('.row.sel', list)?.scrollIntoView({ block: 'nearest' }); }
 }
 
-const rangeButtons = () => [['24h', 86400], ['7d', 7 * 86400], ['30d', 30 * 86400], ['All', Infinity]]
-  .map(([n, v]) => `<button class="${range === v ? 'on' : ''}" data-r="${v}">${n}</button>`).join('');
-const wireRange = (el) => el.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = Number(b.dataset.r); render(); });
+// ---------------------------------------------------------------- detail views
+const RANGES = [['24h', 86400, 'the last 24 hours'], ['7d', 7 * 86400, 'the last 7 days'], ['30d', 30 * 86400, 'the last 30 days'], ['All', Infinity, 'the whole history']];
+const rangeText = () => RANGES.find((r) => r[1] === range)[2];
+function filterRow(note) {
+  return `<div class="filters"><div class="seg" role="group" aria-label="Time range">${RANGES.map(([n, v, t]) => `<button data-r="${v}" data-k="r:${n}" aria-pressed="${range === v}" title="Show ${t}">${n}</button>`).join('')}</div>${note ? `<span class="muted">${esc(note)}</span>` : ''}</div>`;
+}
+function wireFilters(el) {
+  el.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = Number(b.dataset.r); render().catch(showError); });
+}
+const priceLabel = (amount, cur, what, best) => `<div class="label ${best ? 'best' : ''}"><div class="amt">${fmt(amount)}<span class="cur">${esc(cur)}</span></div><div class="what">${what}</div></div>`;
+const figure = (title) => `<figure class="grow"><figcaption><span class="ttl">${esc(title)}</span><button class="plain" data-table data-k="table">${asTable ? 'Show as chart' : 'Show as table'}</button></figcaption><div class="legend" hidden></div><div class="plot" style="display:contents"></div></figure>`;
 
+let redraw = null; // repaints the current chart from data already loaded (resize, legend)
 async function render() {
   renderList();
   if (picking) return;
-  const el = $('#detail');
-  if (!sel) {
-    el.innerHTML = `<div class="empty"><b>How this works</b><br>Paste a link to an Eldorado currency or top-up page, or a G2G product (open a card like "2,400 V-Bucks" or a gold server first). Every time anyone opens this page, prices older than ${state.config.refresh_minutes || 10} minutes are re-fetched, so the graphs fill up as people visit.<br><br>To compare sites, put the matching listings into the same <b>category</b> (button in the listing view).</div>`;
-    return;
-  }
-  if (sel.startsWith('g:')) return renderGroup(el, sel.slice(2));
-  return renderListing(el, state.listings.find((x) => 'l:' + x.id === sel));
+  const el = $('#detail'), my = ++view;
+  el.setAttribute('aria-busy', 'true');
+  try {
+    if (!sel) {
+      redraw = null;
+      el.innerHTML = `<div class="empty"><h2>Nothing tracked yet</h2><p>Paste a link to an Eldorado currency or top-up page, a G2G product (open a card like "2,400 V-Bucks" or a gold server first), or a FunPay category. Or use <b>Browse products</b> to track one amount on every site at once.</p><p>Every time anyone opens this page, prices older than ${esc(state.config.refresh_minutes || 10)} minutes are fetched again, so the charts fill up as people visit.</p><p>To compare sites, put the matching listings into the same category: open a listing and press <b>Set category</b>.</p></div>`;
+    } else if (sel.startsWith('g:')) await renderGroup(el, sel.slice(2), my);
+    else await renderListing(el, state.listings.find((x) => 'l:' + x.id === sel), my);
+  } finally { if (my === view) el.removeAttribute('aria-busy'); }
 }
 
-async function renderListing(el, l) {
+async function renderListing(el, l, my) {
   const pts = await historyOf(l.id);
-  const last = l.last;
-  const lo = pts.length ? Math.min(...pts.map((p) => p.min)) : null, hi = pts.length ? Math.max(...pts.map((p) => p.min)) : null;
-  const hasUsd = l.currency !== 'USD' && pts.some((p) => p.min_usd);
-  el.innerHTML = `
-    <div class="head">
-      <h2>${badge(l.site)}${esc(l.name)}</h2>
-      <a href="${esc(l.page_url)}" target="_blank" rel="noopener">Open on ${esc(SITE[l.site] || l.site)} ↗</a>
-      <button data-a="group">${l.group ? 'Category: ' + esc(l.group) : 'Set category'}</button>
-      <button data-a="rename">Rename</button>
-      <a href="/api/listings/${l.id}.csv"><button>CSV</button></a>
-      <button data-a="del">Delete</button>
-    </div>
-    ${l.last_error ? `<div class="err">Last fetch failed ${ago(l.last_fetch)}: ${esc(l.last_error)}</div>` : ''}
-    <div class="kpis">
-      <div><b>${last ? fmt(last.min) : '–'}</b>cheapest now (${esc(l.currency)}${l.unit ? ' ' + esc(l.unit) : ''})</div>
-      <div><b>${last ? fmt(last.avg_top) : '–'}</b>avg of 5 cheapest</div>
-      <div><b>${fmt(lo)} – ${fmt(hi)}</b>low – high in range</div>
-      <div><b>${last ? last.count : '–'}</b>offers checked</div>
-      <div><b>${ago(last?.t)}</b>${l.points} snapshots total</div>
-    </div>
-    <div class="chart"><div class="tip"></div></div>
-    <div class="bar">${rangeButtons()}
-      ${hasUsd ? `<button class="${field === 'usd' ? 'on' : ''}" data-a="usd">Show USD</button>` : ''}
-      <div class="legend">${(field === 'native' ? [['cheapest', 'var(--min)'], ['avg 5 cheapest', 'var(--avg)'], ['median', 'var(--med)']] : [['cheapest (USD)', 'var(--min)']])
-        .map(([n, c]) => `<span data-toggle="${n}" title="click to show/hide" style="--c:${c};cursor:pointer;${hidden.has(n) ? 'opacity:.4;text-decoration:line-through' : ''}">${n}</span>`).join('')}</div>
-    </div>`;
-  wireRange(el);
-  el.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = () => {
-    const n = b.dataset.toggle; hidden.has(n) ? hidden.delete(n) : hidden.add(n);
-    localStorage.setItem('eptHidden', JSON.stringify([...hidden])); render();
+  if (my !== view) return;
+  const last = l.last, usd = l.currency !== 'USD' && useUsd([l]), noUsd = field === 'usd' && l.last && l.currency !== 'USD' && !usd;
+  const key = usd ? 'min_usd' : 'min', cur = usd ? 'USD' : l.currency, color = siteColor(l.site), variant = variantOf(l);
+  const vals = pts.map((p) => p[key]).filter((v) => v != null && isFinite(v));
+  const lo = vals.length ? Math.min(...vals) : null, hi = vals.length ? Math.max(...vals) : null, now = last ? last[key] : null;
+  // is something else in the category cheaper? Then this one doesn't get the yellow label.
+  const peers = groupMembers(l), comparable = sameUnit(peers), price = compareIn(peers);
+  const rival = [...peers].filter((x) => x.id !== l.id && price(x) != null).sort(byPrice(price))[0];
+  const cheaper = comparable && rival && price(l) != null && price(rival) < price(l) ? rival : null;
+  let verdict = '', detail = '';
+  if (now == null) { verdict = 'No price yet.'; detail = 'The first one appears after the next refresh.'; }
+  else {
+    const pos = lo == null ? '' : now <= lo * 1.0005 ? `This is its lowest price in ${rangeText()}.` : `${((now / lo - 1) * 100).toFixed(1)}% above its low in ${rangeText()}.`;
+    if (cheaper) { const other = shortName(cheaper, peers); verdict = `Costs ${((price(l) / price(cheaper) - 1) * 100).toFixed(1)}% more than ${other}.`; detail = `<a href="#" data-sel="l:${cheaper.id}">${esc(other)} sells it for ${esc(shown(cheaper))}</a>. ${esc(pos)}`; }
+    else { verdict = comparable && rival ? (price(rival) === price(l) ? `Tied for cheapest in ${l.group}.` : `Cheapest in ${l.group}.`) : pos; detail = comparable && rival ? esc(pos) : ''; }
+  }
+  const strip = now != null && hi > lo ? `<div class="where" style="--c:${color}" role="img" aria-label="Now ${fmt(now)}, between a low of ${fmt(lo)} and a high of ${fmt(hi)} ${esc(cur)} in ${rangeText()}">
+      <div class="track">${glyph(l.site, variant, `left:${clamp((now - lo) / (hi - lo) * 100, 0, 100).toFixed(1)}%`)}</div><div class="ends"><span><span class="muted">Low</span> ${fmt(lo)}</span><span><span class="muted">High</span> ${fmt(hi)}</span></div></div>` : '';
+  const title = usd ? `Cheapest price in ${rangeText()}, USD` : `Prices in ${rangeText()}, ${[l.currency, l.unit].filter(Boolean).join(' ')}`;
+  keepFocus(el, () => {
+    el.innerHTML = `
+      <div class="head"><h2>${glyph(l.site, variant)}<span class="vh">${esc(siteName(l.site))}: </span>${esc(l.name)}</h2></div>
+      <div class="head">${filterRow(noUsd ? `No USD price recorded, shown in ${l.currency}` : '')}
+        <div class="actions">
+          <a class="btn" href="${esc(l.page_url)}" target="_blank" rel="noopener">Open on ${esc(siteName(l.site))}</a>
+          <button class="btn" data-a="group" data-k="a:group">${l.group ? 'Category: ' + esc(l.group) : 'Set category'}</button>
+          <button class="btn" data-a="rename" data-k="a:rename">Rename</button>
+          <a class="btn" href="/api/listings/${l.id}.csv">CSV</a>
+          <button class="btn" data-a="del" data-k="a:del">Delete</button>
+        </div></div>
+      ${l.last_error ? `<p class="note err">⚠\uFE0E Last fetch failed ${ago(l.last_fetch)}: ${esc(l.last_error)}</p>` : ''}
+      <div class="answer">${priceLabel(now, cur, `Cheapest now${l.unit ? ', ' + esc(l.unit) : ''}`, now != null && !cheaper && comparable)}
+        <div class="verdict"><h3>${esc(verdict)}</h3>${detail ? `<p>${detail}</p>` : ''}${strip}</div></div>
+      <dl class="facts">
+        <div><dt>Average of 5 cheapest</dt><dd>${last ? `${fmt(last.avg_top)} ${esc(l.currency)}` : '–'}</dd></div>
+        <div><dt>Low to high in range</dt><dd>${fmt(lo)} to ${fmt(hi)} ${esc(cur)}</dd></div>
+        <div><dt>Offers checked</dt><dd>${last ? last.count : '–'}</dd></div>
+        <div><dt>Updated</dt><dd>${ago(last?.t)}</dd></div>
+        <div><dt>Snapshots</dt><dd>${l.points.toLocaleString('en-US')}</dd></div>
+      </dl>${figure(title)}`;
   });
+  wireFilters(el); wireSel(el);
   el.querySelectorAll('[data-a]').forEach((b) => b.onclick = async () => {
     try {
       const a = b.dataset.a;
-      if (a === 'usd') { field = field === 'usd' ? 'native' : 'usd'; return render(); }
-      if (a === 'rename') { const n = prompt('Name (empty = automatic)', l.name); if (n === null) return; await api('/api/listings/' + l.id, { method: 'PATCH', body: JSON.stringify({ name: n }) }); }
+      if (a === 'rename') { const n = await ask({ title: 'Rename listing', text: 'Leave it empty to go back to the automatic name.', label: 'Name', value: l.name, ok: 'Rename' }); if (n === null) return; await api('/api/listings/' + l.id, { method: 'PATCH', body: JSON.stringify({ name: n }) }); }
       if (a === 'group') {
-        const existing = [...groups().keys()];
-        const n = prompt(`Category for this listing${existing.length ? ' (existing: ' + existing.join(', ') + ')' : ''}.\nListings in the same category are compared on one chart. Empty = remove.`, l.group || '');
+        const n = await ask({ title: 'Set category', text: 'Listings in the same category are compared on one chart. Leave it empty to remove this listing from its category.', label: 'Category', value: l.group || '', choices: [...groups().keys()], ok: 'Set category' });
         if (n === null) return;
         await api('/api/listings/' + l.id, { method: 'PATCH', body: JSON.stringify({ group: n }) });
       }
-      if (a === 'del') { if (!confirm(`Delete "${l.name}" and all ${l.points} snapshots?`)) return; await api('/api/listings/' + l.id, { method: 'DELETE' }); sel = null; }
+      if (a === 'del') { if (await ask({ title: `Delete "${l.name}"?`, text: `This also deletes its ${count(l.points, 'snapshot')}. It can't be undone.`, ok: 'Delete', danger: true }) === null) return; await api('/api/listings/' + l.id, { method: 'DELETE' }); sel = null; }
       await load(false);
-    } catch (e) { alert(e.message); }
+    } catch (e) { say(e.message); }
   });
-  const series = field === 'usd'
-    ? [{ label: 'cheapest (USD)', color: 'var(--min)', width: 2.2, pts: pts.map((p) => ({ t: p.t, v: p.min_usd, p })) }]
-    : [['cheapest', 'min', 'var(--min)', 2.2], ['avg 5 cheapest', 'avg_top', 'var(--avg)', 1.4], ['median', 'med', 'var(--med)', 1.4]]
-        .map(([label, k, color, width]) => ({ label, color, width, pts: pts.map((p) => ({ t: p.t, v: p[k], p })) }))
-        .filter((x) => !hidden.has(x.label));
-  drawChart($('.chart', el), series, (rows) => {
-    const p = rows[0]?.pt.p; if (!p) return '';
-    return `<div style="color:#8b91a1">${when(p.t)}</div>` + (field === 'usd' ? `cheapest: <b>${fmt(p.min_usd)} USD</b>` :
-      `cheapest: <b>${fmt(p.min)} ${esc(l.currency)}</b>${p.cheapest_seller ? ` <span style="color:#8b91a1">(${esc(p.cheapest_seller)})</span>` : ''}<br>avg 5 cheapest: ${fmt(p.avg_top)}<br>median: ${fmt(p.med)}<br>offers: ${p.count}`);
+  // emphasis: the cheapest price carries the site's colour, the average stays grey context
+  const all = usd ? [{ id: 'usd', label: 'Cheapest (USD)', color, pts: pts.map((p) => ({ t: p.t, v: p.min_usd, p })), shape: shapeOf(l.site) }]
+    : [['cheapest', 'Cheapest', 'min', color, shapeOf(l.site)], ['avg 5 cheapest', 'Average of 5 cheapest', 'avg_top', 'var(--other)'], ['median', 'Median', 'med', 'var(--median)']]
+      .map(([id, label, k, c, shape]) => ({ id, label, short: id === 'avg 5 cheapest' ? 'Average of 5' : label, color: c, shape, pts: pts.map((p) => ({ t: p.t, v: p[k], p })) }));
+  mountFigure($('figure', el), {
+    series: all, off: usd ? new Set() : hidden, unit: cur,
+    toggle: (id) => { hidden.has(id) ? hidden.delete(id) : hidden.add(id); localStorage.setItem('eptHidden', JSON.stringify([...hidden])); },
+    tip: (near) => { const p = near[0].pt.p; return [p.t, usd ? [[color, `${fmt(p.min_usd)} USD`, 'cheapest']] : [
+      [color, `${fmt(p.min)} ${l.currency}`, 'cheapest' + (p.cheapest_seller ? `, from ${p.cheapest_seller}` : '')], ['var(--other)', fmt(p.avg_top), 'average of 5 cheapest'], ['var(--median)', fmt(p.med), 'median'], [null, String(p.count), 'offers']]]; },
+    table: () => ({ head: ['Time', ...(usd ? ['Cheapest (USD)'] : [`Cheapest (${l.currency})`, 'Average of 5 cheapest', 'Median']), 'Offers', 'Cheapest seller'], num: usd ? [1, 2] : [1, 2, 3, 4],
+      rows: [...pts].reverse().map((p) => [when(p.t), ...(usd ? [fmt(p.min_usd)] : [fmt(p.min), fmt(p.avg_top), fmt(p.med)]), p.count, p.cheapest_seller || '']) }),
   });
 }
+const wireSel = (el) => el.querySelectorAll('[data-sel]').forEach((a) => a.onclick = (e) => { e.preventDefault(); select(a.dataset.sel); });
 
-async function renderGroup(el, name) {
+async function renderGroup(el, name, my) {
   const members = groups().get(name) || [];
   const currencies = new Set(members.map((l) => l.currency).filter(Boolean));
-  const units = new Set(members.map((l) => l.unit || ''));
+  const units = new Set(members.map((l) => l.unit || '')), comparable = units.size <= 1;
   // Mixed currencies can still be compared through the USD equivalent every snapshot stores
-  const useUsd = currencies.size > 1 || field === 'usd';
+  const native = [...currencies][0] || '';
+  const usd = currencies.size > 1 || useUsd(members), cur = usd ? 'USD' : native;
   const hist = await Promise.all(members.map((l) => historyOf(l.id)));
+  if (my !== view) return;
+  const variants = variantsOf(members), short = (l) => shortName(l, members);
   const series = members.map((l, i) => ({
-    label: `${SITE[l.site] || l.site}: ${l.name}`, color: PALETTE[i % PALETTE.length], width: 2,
-    pts: hist[i].map((p) => ({ t: p.t, v: useUsd ? p.min_usd : p.min, p })),
+    id: l.id, l, label: `${siteName(l.site)}: ${l.name}`, short: short(l), color: siteColor(l.site), variant: variants.get(l.id), shape: shapeOf(l.site),
+    pts: hist[i].map((p) => ({ t: p.t, v: usd ? p.min_usd : p.min, p })),
   }));
-  const ranked = members.map((l, i) => ({ l, i, now: l.last ? (useUsd ? l.last.min_usd : l.last.min) : null, low: Math.min(...series[i].pts.map((x) => x.v).filter((v) => v != null)) }))
+  const price = nowIn(usd);
+  const ranked = members.map((l, i) => { const v = series[i].pts.map((x) => x.v).filter((x) => x != null && isFinite(x)); return { l, now: price(l), low: v.length ? Math.min(...v) : null, high: v.length ? Math.max(...v) : null }; })
     .sort((a, b) => (a.now ?? Infinity) - (b.now ?? Infinity));
-  const cur = useUsd ? 'USD' : [...currencies][0] || '';
-  el.innerHTML = `
-    <div class="head"><h2>${esc(name)}</h2><span class="hint">category · ${members.length} site${members.length === 1 ? '' : 's'}</span></div>
-    ${units.size > 1 ? `<div class="err">⚠ These listings are priced in different units (${[...units].map((u) => esc(u || 'per 1')).join(' vs ')}), so the lines aren't directly comparable.</div>` : ''}
-    <table class="cmp"><tr><th>Listing</th><th>Cheapest now (${esc(cur)})</th><th>Lowest in range</th><th>vs best</th><th>Updated</th></tr>
-      ${ranked.map(({ l, i, now, low }, k) => `<tr>
-        <td><span class="swatch" style="background:${PALETTE[i % PALETTE.length]}"></span>${badge(l.site)}<a href="#" data-sel="l:${l.id}" style="color:var(--text)">${esc(l.name)}</a></td>
-        <td><b>${fmt(now)}</b></td><td>${fmt(isFinite(low) ? low : null)}</td>
-        <td>${k === 0 || now == null || ranked[0].now == null ? (k === 0 ? '<span class="down">best</span>' : '–') : `<span class="up">+${((now / ranked[0].now - 1) * 100).toFixed(1)}%</span>`}</td>
-        <td style="color:var(--muted)">${l.last_error ? '<span class="err">⚠ error</span>' : ago(l.last?.t)}</td></tr>`).join('')}
-    </table>
-    <div class="chart"><div class="tip"></div></div>
-    <div class="bar">${rangeButtons()}
-      ${currencies.size === 1 && cur !== 'USD' ? `<button class="${field === 'usd' ? 'on' : ''}" data-a="usd">Show USD</button>` : currencies.size > 1 ? '<span class="hint">mixed currencies → compared in USD</span>' : ''}
-      <div class="legend">${series.map((s) => `<span style="--c:${s.color}">${esc(s.label)}</span>`).join('')}</div>
-    </div>`;
-  wireRange(el);
-  el.querySelectorAll('[data-sel]').forEach((a) => a.onclick = (e) => { e.preventDefault(); select(a.dataset.sel); });
-  const usdBtn = el.querySelector('[data-a="usd"]'); if (usdBtn) usdBtn.onclick = () => { field = field === 'usd' ? 'native' : 'usd'; render(); };
-  drawChart($('.chart', el), series, (rows) => `<div style="color:#8b91a1">${when(rows[0].pt.t)}</div>` +
-    rows.sort((a, b) => a.pt.v - b.pt.v).map((r) => `<span class="swatch" style="background:${r.s.color}"></span>${esc(r.s.label)}: <b>${fmt(r.pt.v)} ${esc(cur)}</b>`).join('<br>'));
+  const best = ranked[0]?.now != null ? ranked[0] : null, next = ranked[1]?.now != null ? ranked[1] : null;
+
+  let verdict = 'No prices yet.', detail = 'The first ones appear after the next refresh.';
+  if (best) {
+    const what = (r) => short(r.l);
+    const pos = best.low == null ? '' : best.now <= best.low * 1.0005 ? `This is ${what(best)}'s lowest price in ${rangeText()}.` : `${what(best)}'s price is ${((best.now / best.low - 1) * 100).toFixed(1)}% above its low of ${fmt(best.low)} ${cur} in ${rangeText()}.`;
+    if (!comparable) { verdict = 'These prices use different units.'; detail = `Some are ${[...units].map((u) => u || 'per 1').join(', others ')}, so the ranking and the lines below aren't directly comparable.`; }
+    else if (!next) { verdict = `Only ${siteName(best.l.site)} has a price.`; detail = pos; }
+    else if (next.now === best.now) { verdict = `${what(best)} and ${what(next)} cost the same.`; detail = pos; }
+    else { const d = next.now - best.now, diff = best.now >= 1000 ? Math.round(d).toLocaleString('en-US') : best.now >= 1 ? d.toFixed(2) : d.toFixed(4); verdict = `${what(best)} is the cheapest.`; detail = `${what(next)} is next and costs ${diff} ${cur} (${((next.now / best.now - 1) * 100).toFixed(1)}%) more. ${pos}`; }
+  }
+  // price axis shared by every row of the table
+  const ext = ranked.flatMap((r) => [r.now, r.low, r.high]).filter((v) => v != null);
+  let a0 = Math.min(...ext), a1 = Math.max(...ext); if (a0 === a1) { a0 *= .98; a1 *= 1.02; }
+  const ax = (v) => ((v - a0) / (a1 - a0) * 100).toFixed(2) + '%', ticks = ext.length ? niceTicks(a0, a1, 3) : [];
+  const lines = ticks.map((v) => `<span class="gl" style="left:${ax(v)}"></span>`).join('');
+
+  keepFocus(el, () => {
+    el.innerHTML = `
+      <div class="head"><h2>${esc(name)} <small>${count(members.length, 'listing')}</small></h2>${filterRow(currencies.size > 1 ? (field === 'usd' ? '' : 'Mixed currencies, compared in USD') : field === 'usd' && !usd && members.some((l) => l.last) ? `No USD price for every listing, shown in ${native}` : '')}</div>
+      <div class="answer">${priceLabel(best?.now, cur, best ? `${esc(short(best.l))}${best.l.unit ? ', ' + esc(best.l.unit) : ''}` : 'Waiting for prices', !!best && comparable)}
+        <div class="verdict"><h3>${comparable ? '' : '<span class="err">⚠\uFE0E</span> '}${esc(verdict)}</h3><p>${esc(detail)}</p></div></div>
+      <div class="scroll"><table class="cmp"><thead><tr><th>Listing</th><th class="r">Now (${esc(cur)})</th><th class="r">vs best</th><th class="axis" aria-label="Price now, on the range it moved in"><div class="in">${ticks.map((v) => `<span class="tick" style="left:${ax(v)}">${fmt(v)}</span>`).join('')}</div></th><th class="r">Lowest</th><th class="r opt">Highest</th><th class="opt">Updated</th></tr></thead><tbody>
+      ${ranked.map(({ l, now, low, high }, k) => `<tr>
+        <td class="wrap">${siteLabel(l.site, variants.get(l.id))}<a href="#" data-sel="l:${l.id}">${esc(l.name)}</a></td>
+        <td class="r">${k === 0 && best && comparable ? `<span class="tag">${fmt(now)}</span>` : `<b>${fmt(now)}</b>`}</td>
+        <td class="r">${now == null || !best ? '–' : k === 0 ? '<span class="best">best</span>' : `<span class="up">+${((now / best.now - 1) * 100).toFixed(1)}%</span>`}</td>
+        <td class="axis" style="--c:${siteColor(l.site)}" title="${now == null ? '' : `Now ${fmt(now)}, between ${fmt(low)} and ${fmt(high)} ${esc(cur)} in ${rangeText()}`}"><div class="in">${lines}${low != null ? `<span class="span" style="left:${ax(low)};width:${((high - low) / (a1 - a0) * 100).toFixed(2)}%"></span>` : ''}${now != null ? glyph(l.site, variants.get(l.id), `left:${ax(now)}`) : ''}</div></td>
+        <td class="r">${fmt(low)}</td><td class="r opt">${fmt(high)}</td>
+        <td class="opt muted">${l.last_error ? `<span class="err" title="${esc(l.last_error)}">⚠\uFE0E error</span>` : ago(l.last?.t)}</td></tr>`).join('')}
+      </tbody></table></div>
+      ${figure(`Cheapest price in ${rangeText()}, ${[cur, comparable ? [...units][0] : ''].filter(Boolean).join(' ')}`)}`;
+  });
+  wireFilters(el); wireSel(el);
+  mountFigure($('figure', el), {
+    series, off: hiddenLines, unit: cur, each: true,
+    toggle: (id) => { hiddenLines.has(id) ? hiddenLines.delete(id) : hiddenLines.add(id); },
+    tip: (near) => [near[0].pt.t, [...near].sort((a, b) => a.pt.v - b.pt.v).map((r) => [r.s.color, `${fmt(r.pt.v)} ${cur}`, r.s.short, r.s.variant])],
+    table: () => ({ head: ['Time', 'Site', 'Listing', `Cheapest (${cur})`], num: [3],
+      rows: series.flatMap((s) => s.pts.map((x) => ({ x, s }))).sort((a, b) => b.x.t - a.x.t).map(({ x, s }) => [when(x.t), siteName(s.l.site), s.l.name, fmt(x.v)]) }),
+  });
+}
+const shorten = (s, n = 26) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+// Shortest name that still tells the listings of a category apart: the site, plus, when a site is in there
+// twice, only the part of the listing's name that differs ("G2G PC - Epic" / "G2G Xbox")
+function shortName(l, members) {
+  const same = members.filter((x) => x.site === l.site), name = siteName(l.site);
+  if (same.length < 2) return name;
+  const words = same.map((x) => x.name.split(/\s+/)), own = l.name.split(/\s+/), most = Math.min(...words.map((w) => w.length));
+  let a = 0, b = 0;
+  while (a < most && words.every((w) => w[a] === words[0][a])) a++;
+  while (b < most - a && words.every((w) => w[w.length - 1 - b] === words[0][words[0].length - 1 - b])) b++;
+  const rest = own.slice(a, own.length - b).join(' ').replace(/^[\s·—-]+|[\s·—-]+$/g, '');
+  return `${name} ${shorten(rest || l.name)}`;
 }
 
-// series: [{label, color, width, pts:[{t, v, p}]}]; tooltip(rows) gets the nearest point of each series
-function drawChart(box, series, tooltip) {
-  series.forEach((s) => s.pts = s.pts.filter((x) => x.v != null && isFinite(x.v)));
-  const all = series.flatMap((s) => s.pts);
-  if (!all.length) { box.insertAdjacentHTML('beforeend', '<div class="empty">No snapshots in this range yet.</div>'); return; }
-  const W = box.clientWidth, H = box.clientHeight, pad = { l: 64, r: 14, t: 10, b: 28 };
+// ---------------------------------------------------------------- charts
+const TABLE_ROWS = 500;
+// cfg: {series:[{id,label,short,color,shape,pts:[{t,v,p}]}], off:Set of hidden ids, toggle(id), unit, tip(near) -> [t, [[color,value,label]]], table()}
+function mountFigure(fig, cfg) {
+  const { each } = cfg, plot = $('.plot', fig), legend = $('.legend', fig), btn = $('[data-table]', fig);
+  cfg.series.forEach((s) => s.pts = s.pts.filter((x) => x.v != null && isFinite(x.v)));
+  const paint = () => {
+    btn.textContent = asTable ? 'Show as chart' : 'Show as table';
+    // one series is named by the title; two or more always get a legend
+    legend.hidden = asTable || cfg.series.length < 2;
+    keepFocus(legend, () => {
+      legend.replaceChildren(...cfg.series.map((s) => {
+        const b = document.createElement('button'); b.dataset.k = 'lg:' + s.id; b.title = 'Show or hide this line';
+        b.setAttribute('aria-pressed', !cfg.off.has(s.id));
+        b.innerHTML = `<svg viewBox="-12 -7 24 14" aria-hidden="true"><path d="M-12 0H12" stroke="${s.color}" stroke-width="2" stroke-dasharray="${s.variant ? '4 3' : ''}"/>${s.shape ? `<g stroke="var(--surface)" stroke-width="2" paint-order="stroke">${shapePaths(s.shape, s.color, s.variant)}</g>` : ''}</svg>`;
+        b.append(each ? s.short : s.label); b.onclick = () => { cfg.toggle(s.id); paint(); };
+        return b;
+      }));
+    });
+    plot.replaceChildren();
+    if (asTable) return plot.append(dataTable(cfg.table()));
+    const box = document.createElement('div'); box.className = 'chart'; plot.append(box);
+    drawChart(box, cfg);
+  };
+  btn.onclick = () => { asTable = !asTable; paint(); };
+  redraw = () => { if (!asTable && fig.isConnected) { const b = $('.chart', plot); if (b) { b.replaceChildren(); drawChart(b, cfg); } } };
+  paint();
+}
+function dataTable({ head, rows, num }) {
+  const wrap = document.createElement('div'); wrap.className = 'scroll';
+  const cls = (i) => num.includes(i) ? ' class="r"' : '';
+  wrap.innerHTML = rows.length ? `<table><thead><tr>${head.map((h, i) => `<th${cls(i)}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, TABLE_ROWS).map((r) => `<tr>${r.map((c, i) => `<td${cls(i)}>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    ${rows.length > TABLE_ROWS ? `<p class="note muted">Showing the newest ${TABLE_ROWS} of ${rows.length.toLocaleString('en-US')} rows. A listing's CSV has all of them.</p>` : ''}` : '<div class="empty">No snapshots in this range yet.</div>';
+  return wrap;
+}
+function niceTicks(lo, hi, n) {
+  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw * .999);
+  const out = []; for (let i = Math.ceil(lo / step - 1e-9); i * step <= hi + step * 1e-9; i++) out.push(+(i * step).toPrecision(12));
+  return out;
+}
+// Ticks on whole local hours or midnights
+function timeTicks(t0, t1, n) {
+  const span = t1 - t0, H = 3600, D = 86400, step = [H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 4 * D, 7 * D, 14 * D, 30 * D, 60 * D, 90 * D, 180 * D, 365 * D].find((s) => span / s <= n) || 730 * D;
+  const d = new Date(t0 * 1000), out = []; d.setHours(0, 0, 0, 0);
+  while (d / 1000 <= t1) { if (d / 1000 >= t0) out.push(d / 1000); if (step < D) d.setHours(d.getHours() + step / H); else d.setDate(d.getDate() + step / D); }
+  return { ticks: out, days: step >= D };
+}
+const measure = document.createElement('canvas').getContext('2d');
+const textWidth = (s) => { measure.font = `14px ${getComputedStyle(document.body).fontFamily}`; return measure.measureText(s).width; };
+const GAP = 6 * 3600; // visits are irregular: break the line over longer gaps instead of drawing a fake flat stretch
+
+function drawChart(box, { series: every, off, unit, tip: tipRows, each }) {
+  const series = every.filter((s) => !off.has(s.id) || every.length < 2), all = series.flatMap((s) => s.pts);
+  if (!all.length) {
+    const why = series.length ? 'No snapshots in this range yet. Pick a longer range, or come back after the next refresh.' : 'Every line is hidden. Choose one in the legend above.';
+    box.innerHTML = `<div class="empty">${why}</div>`; return;
+  }
+  const W = box.clientWidth, H = box.clientHeight;
   let y0 = Math.min(...all.map((x) => x.v)), y1 = Math.max(...all.map((x) => x.v));
   if (y0 === y1) { y0 *= 0.95; y1 *= 1.05; }
   const sp = y1 - y0; y0 -= sp * 0.06; y1 += sp * 0.06;
   let t0 = Math.min(...all.map((x) => x.t)), t1 = Math.max(...all.map((x) => x.t));
   if (t0 === t1) { t0 -= 3600; t1 += 3600; }
+  const yt = niceTicks(y0, y1, clamp(Math.floor(H / 70), 3, 6));
+  // direct labels at the line ends, up to four lines
+  const ends = W >= 560 && series.length <= 4 ? series.filter((s) => s.pts.length && t1 - s.pts[s.pts.length - 1].t < (t1 - t0) * .06)
+    .map((s) => { const e = s.pts[s.pts.length - 1]; return { s, e, text: series.length > 1 || each ? `${s.short || s.label}  ${fmt(e.v)}` : fmt(e.v) }; }) : [];
+  const pad = { l: Math.ceil(Math.max(...yt.map((v) => textWidth(fmt(v))))) + 14, r: ends.length ? Math.ceil(Math.max(...ends.map((x) => textWidth(x.text)))) + 26 : 14, t: 10, b: 28 };
   const X = (t) => pad.l + (t - t0) / (t1 - t0) * (W - pad.l - pad.r), Y = (v) => pad.t + (1 - (v - y0) / (y1 - y0)) * (H - pad.t - pad.b);
-  let g = '';
-  for (let i = 0; i <= 5; i++) { const v = y0 + i / 5 * (y1 - y0); g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#232733"/><text x="${pad.l - 8}" y="${Y(v) + 4}" fill="#8b91a1" font-size="11" text-anchor="end">${fmt(v)}</text>`; }
-  const xt = Math.max(2, Math.min(7, Math.floor(W / 120))), multi = t1 - t0 > 2 * 86400;
-  for (let i = 0; i <= xt; i++) { const t = t0 + i / xt * (t1 - t0), d = new Date(t * 1000); g += `<text x="${X(t)}" y="${H - 7}" fill="#8b91a1" font-size="11" text-anchor="middle">${multi ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</text>`; }
-  // visits are irregular: break the line over gaps > 6h instead of drawing a fake flat stretch
-  const lines = series.map((s, i) => {
-    let d = '', prev = null;
-    for (const x of s.pts) { d += (prev && x.t - prev.t < 6 * 3600 ? 'L' : 'M') + X(x.t).toFixed(1) + ',' + Y(x.v).toFixed(1); prev = x; }
-    const dots = s.pts.length <= 120 && (i === 0 || series.length > 1) ? s.pts.map((x) => `<circle cx="${X(x.t)}" cy="${Y(x.v)}" r="2.4" fill="${s.color}"/>`).join('') : '';
-    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linejoin="round" ${s.width < 2 ? 'opacity=".8"' : ''}/>${dots}`;
+  const n1 = (v) => v.toFixed(1);
+  let g = yt.map((v) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${n1(Y(v))}" y2="${n1(Y(v))}" stroke="var(--grid)"/><text x="${pad.l - 10}" y="${n1(Y(v) + 4.5)}" text-anchor="end">${fmt(v)}</text>`).join('');
+  const { ticks, days } = timeTicks(t0, t1, Math.max(2, Math.floor((W - pad.l - pad.r) / 72)));
+  for (const t of ticks) {
+    const d = new Date(t * 1000), midnight = !d.getHours(), text = days || (midnight && t1 - t0 > 86400 * .9) ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const x = X(t), w = textWidth(text) / 2; g += `<text x="${n1(clamp(x, pad.l - 6 + w, W - pad.r + Math.max(0, pad.r - 8) - w))}" y="${H - 6}" text-anchor="middle">${esc(text)}</text>`;
+  }
+  g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${H - pad.b}" y2="${H - pad.b}" stroke="var(--ctl)"/>`;
+  // context lines first, so the line that matters is on top
+  const lines = [...series].reverse().map((s) => {
+    let d = '', dots = ''; const P = s.pts;
+    P.forEach((x, i) => {
+      const a = i && x.t - P[i - 1].t < GAP, b = i < P.length - 1 && P[i + 1].t - x.t < GAP;
+      d += (a ? 'L' : 'M') + n1(X(x.t)) + ',' + n1(Y(x.v));
+      if (!a && !b && i < P.length - 1) dots += `<circle cx="${n1(X(x.t))}" cy="${n1(Y(x.v))}" r="4" fill="${s.color}"/>`; // a lone snapshot has no line to show it
+    });
+    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="${s.variant ? 'butt' : 'round'}" stroke-dasharray="${dashOf(s.variant)}"/>${dots}`;
   }).join('');
-  box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${W} ${H}">${g}${lines}<line class="cross" y1="${pad.t}" y2="${H - pad.b}" stroke="#4b5263" stroke-dasharray="3 3" style="display:none"/></svg>`);
-  const svg = $('svg', box), tip = $('.tip', box), cross = $('.cross', box);
-  svg.onmousemove = (e) => {
-    const r = svg.getBoundingClientRect(), t = t0 + (e.clientX - r.left - pad.l) / (W - pad.l - pad.r) * (t1 - t0);
-    const near = all.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a);
-    const rows = series.map((s) => ({ s, pt: s.pts.length ? s.pts.reduce((a, b) => Math.abs(b.t - near.t) < Math.abs(a.t - near.t) ? b : a) : null }))
-      .filter((x) => x.pt && Math.abs(x.pt.t - near.t) < 3 * 3600);
-    cross.setAttribute('x1', X(near.t)); cross.setAttribute('x2', X(near.t)); cross.style.display = '';
-    tip.innerHTML = tooltip(rows); tip.style.display = 'block';
-    tip.style.left = Math.max(0, Math.min(X(near.t) + 14, W - tip.offsetWidth)) + 'px'; tip.style.top = '6px';
+  const mark = (s, x, y) => s.shape ? `<g transform="translate(${n1(x)} ${n1(y)})" stroke="var(--surface)" stroke-width="4" paint-order="stroke">${shapePaths(s.shape, s.color, s.variant)}</g>` : `<circle cx="${n1(x)}" cy="${n1(y)}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="4" paint-order="stroke"/>`;
+  const marks = [...series].reverse().filter((s) => s.pts.length).map((s) => { const e = s.pts[s.pts.length - 1]; return mark(s, X(e.t), Y(e.v)); }).join('');
+  // keep labels apart; a leader line ties a moved label to its line
+  ends.sort((a, b) => Y(a.e.v) - Y(b.e.v)).forEach((x) => { x.y = Y(x.e.v); });
+  for (let k = 0; k < 2; k++) {
+    ends.forEach((x, i) => { if (i) x.y = Math.max(x.y, ends[i - 1].y + 18); });
+    let floor = H - pad.b - 4; for (let i = ends.length - 1; i >= 0; i--) { ends[i].y = Math.min(ends[i].y, floor); floor = ends[i].y - 18; }
+  }
+  const labels = ends.map((x) => { const x0 = X(x.e.t) + 9, xl = W - pad.r + 20, y = Y(x.e.v);
+    return `${Math.abs(x.y - y) > 3 || xl - x0 > 24 ? `<path d="M${n1(x0)},${n1(y)}L${n1(xl - 4)},${n1(x.y)}" fill="none" stroke="var(--ctl)"/>` : ''}<text class="end" x="${n1(xl)}" y="${n1(x.y + 4.5)}">${esc(x.text)}</text>`; }).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${esc(`Line chart, ${unit}. ${series.filter((s) => s.pts.length).map((s) => `${s.label}: ${fmt(s.pts[s.pts.length - 1].v)} at ${when(s.pts[s.pts.length - 1].t)}`).join('. ')}. Arrow keys step through the snapshots.`)}">${g}${lines}<line class="cross" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--ctl)" visibility="hidden"/>${marks}${labels}<g class="hot"></g></svg><div class="tip" hidden></div>`;
+  const svg = $('svg', box), tip = $('.tip', box), cross = $('.cross', box), hot = $('.hot', box);
+  const times = [...new Set(all.map((x) => x.t))].sort((a, b) => a - b);
+  let at = null;
+  const hide = () => { at = null; tip.hidden = true; cross.setAttribute('visibility', 'hidden'); hot.innerHTML = ''; };
+  const nearest = (arr, t, get) => { let a = 0, b = arr.length - 1; while (b - a > 1) { const m = (a + b) >> 1; get(arr[m]) < t ? a = m : b = m; } return Math.abs(get(arr[b]) - t) < Math.abs(get(arr[a]) - t) ? b : a; };
+  const show = (i) => {
+    at = i; const t = times[i];
+    const near = series.filter((s) => s.pts.length).map((s) => ({ s, pt: s.pts[nearest(s.pts, t, (p) => p.t)] })).filter((x) => Math.abs(x.pt.t - t) < 3 * 3600);
+    cross.setAttribute('x1', X(t)); cross.setAttribute('x2', X(t)); cross.setAttribute('visibility', 'visible');
+    hot.innerHTML = near.map(({ s, pt }) => mark(s, X(pt.t), Y(pt.v))).join('');
+    // names come from the sites: text nodes only
+    const [time, rows] = tipRows(near), add = (p, tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; p.append(e); return e; };
+    tip.replaceChildren(); add(tip, 'div', when(time), 'time');
+    for (const [color, value, label, variant] of rows) { const r = add(tip, 'div', null, 'r'), k = add(r, 'i'); if (color) k.style.setProperty('--k', color); if (variant) k.style.borderTopStyle = 'dashed'; add(r, 'b', value); add(r, 'span', label); }
+    tip.hidden = false; tip.style.left = '0px';
+    const w = tip.offsetWidth, right = X(t) + 14; tip.style.left = (right + w <= W ? right : Math.max(0, X(t) - 14 - w)) + 'px'; tip.style.top = '6px';
   };
-  svg.onmouseleave = () => { tip.style.display = 'none'; cross.style.display = 'none'; };
+  svg.onpointermove = svg.onpointerdown = (e) => { const r = svg.getBoundingClientRect(); show(nearest(times, t0 + (e.clientX - r.left - pad.l) / (W - pad.l - pad.r) * (t1 - t0), (x) => x)); };
+  svg.onpointerleave = (e) => { if (e.pointerType === 'mouse') hide(); };
+  svg.onblur = hide;
+  svg.onfocus = () => { if (svg.matches(':focus-visible')) show(times.length - 1); };
+  svg.onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -12, PageDown: 12 }[e.key], i = at ?? times.length - 1;
+    if (step) show(clamp(i + step, 0, times.length - 1)); else if (e.key === 'Home') show(0); else if (e.key === 'End') show(times.length - 1); else if (e.key === 'Escape') hide(); else return;
+    e.preventDefault();
+  };
 }
 
+// ---------------------------------------------------------------- adding listings
+const errHtml = (e) => `<span class="err">${esc(e.message)}</span>`;
 $('#addForm').onsubmit = async (e) => {
   e.preventDefault();
-  const url = $('#addUrl').value.trim(); if (!url) return;
-  const btn = $('#addBtn'); btn.disabled = true; $('#addMsg').textContent = 'checking the link…';
+  const url = $('#addUrl').value.trim(); if (!url) return $('#addUrl').focus();
+  const btn = $('#addBtn'); btn.disabled = true; $('#addMsg').textContent = 'Checking the link…';
   try {
-    if (/(^|\.)funpay\.com$/i.test(new URL(url).hostname)) { await funpayPicker(url); $('#addMsg').textContent = 'pick the filters on the right'; btn.disabled = false; return; }
-    const l = await api('/api/listings', { method: 'POST', body: JSON.stringify({ url }) });
-    $('#addUrl').value = ''; $('#addMsg').textContent = 'Added: ' + l.name; sel = 'l:' + l.id;
-    await load(false);
-  } catch (err) { $('#addMsg').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    let host; try { host = new URL(url).hostname; } catch { throw new Error('That isn\'t a full link. Copy it from the address bar, starting with https://'); }
+    if (/(^|\.)funpay\.com$/i.test(host)) { await funpayPicker(url); $('#addMsg').textContent = ''; }
+    else {
+      const l = await api('/api/listings', { method: 'POST', body: JSON.stringify({ url }) });
+      added(l); await load(false);
+    }
+  } catch (err) { $('#addMsg').innerHTML = errHtml(err); }
   btn.disabled = false;
 };
+function added(l) { $('#addUrl').value = ''; $('#addMsg').textContent = ''; say('Added: ' + l.name); picking = false; sel = 'l:' + l.id; }
+// The picker and the product browser take over the detail sheet
+function takeOver() { sel = null; picking = true; redraw = null; renderList(); $('#detail').removeAttribute('aria-busy'); $('#detail').scrollTop = 0; if (narrow()) $('#detail').scrollIntoView(); return ++view; }
+
 // FunPay keeps every offer of a category on one page and filters in the browser, so the
 // filters aren't in the link: ask the server which ones the page has, then let the user pick.
 async function funpayPicker(url) {
   const info = await api('/api/funpay/filters', { method: 'POST', body: JSON.stringify({ url }) });
-  const el = $('#detail');
-  sel = null; picking = true; renderList();
+  const el = $('#detail'); takeOver();
   el.innerHTML = `
-    <div class="head"><h2>${badge('funpay')}${esc(info.name)}</h2></div>
-    <div class="hint">${info.offers} offers on this page. Pick the same filters you would on FunPay; leave a filter on "any" to skip it. Numbers in brackets are how many offers each option has on its own.</div>
+    <div class="head"><h2>${glyph('funpay')}<span class="vh">FunPay: </span>${esc(info.name)}</h2></div>
+    <p class="note">${count(info.offers, 'offer')} on this page. Pick the same filters you would on FunPay, and leave a filter on "any" to skip it. The number in brackets is how many offers that option has on its own.</p>
     <div class="fp">${info.filters.map((f) => `<label>${esc(f.label)}
-      <select data-key="${esc(f.key)}"><option value="">any</option>${f.options.map((o) => `<option value="${esc(o.value)}"${o.count ? '' : ' disabled'}>${esc(o.label)} (${o.count})</option>`).join('')}</select></label>`).join('')}
+      <select class="field" data-key="${esc(f.key)}"><option value="">any</option>${f.options.map((o) => `<option value="${esc(o.value)}"${o.count ? '' : ' disabled'}>${esc(o.label)} (${o.count})</option>`).join('')}</select></label>`).join('')}
     </div>
-    <div style="display:flex;gap:10px;align-items:center"><button class="primary" id="fpSave">Track this selection</button><span class="hint" id="fpMsg"></span></div>`;
+    <div class="inline"><button class="btn primary" id="fpSave">Track this selection</button><span id="fpMsg" role="status"></span></div>`;
   $('#fpSave').onclick = async () => {
     const filters = {}; el.querySelectorAll('select[data-key]').forEach((s) => { if (s.value) filters[s.dataset.key] = s.value; });
-    $('#fpSave').disabled = true; $('#fpMsg').textContent = 'checking…';
-    try {
-      const l = await api('/api/listings', { method: 'POST', body: JSON.stringify({ url, filters }) });
-      $('#addUrl').value = ''; $('#addMsg').textContent = 'Added: ' + l.name; picking = false; sel = 'l:' + l.id; await load(false);
-    } catch (e) { $('#fpMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; $('#fpSave').disabled = false; }
+    $('#fpSave').disabled = true; $('#fpMsg').textContent = 'Checking…';
+    try { added(await api('/api/listings', { method: 'POST', body: JSON.stringify({ url, filters }) })); await load(false); }
+    catch (e) { const m = $('#fpMsg'); if (m) { m.innerHTML = errHtml(e); $('#fpSave').disabled = false; } else say(e.message); }
   };
 }
 
@@ -394,56 +795,57 @@ async function funpayPicker(url) {
 // cheapest price; one click tracks that amount on all sites, as one category.
 let catalogPlatform = localStorage.getItem('eptPlatform') || '';
 async function browseCatalog(pid) {
-  const el = $('#detail');
-  sel = null; picking = true; renderList();
+  const el = $('#detail'), my = takeOver();
   const products = await api('/api/catalog');
-  if (!products.length) { el.innerHTML = '<div class="empty">No products in catalog.json on the server yet.</div>'; return; }
+  if (my !== view) return;
+  if (!products.length) { el.innerHTML = '<div class="empty"><h2>No products yet</h2><p>Add one to catalog.json on the server, then restart it.</p></div>'; return; }
   pid = pid || products[0].id;
-  el.innerHTML = `<div class="empty">Asking ${products.find((p) => p.id === pid)?.sites.map((x) => SITE[x]).join(', ')} what they have… (FunPay's page is big, this can take ~10 s)</div>`;
+  const picked = products.find((p) => p.id === pid);
+  el.innerHTML = `<div class="empty"><h2>${esc(picked?.name)}</h2><p>Asking ${esc(picked?.sites.map(siteName).join(', '))} what they have… FunPay's page is big, so this can take about 10 seconds.</p></div>`;
   let info;
-  try { info = await api('/api/catalog/' + encodeURIComponent(pid)); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
-  if (!picking) return; // user clicked away meanwhile
+  try { info = await api('/api/catalog/' + encodeURIComponent(pid)); } catch (e) { if (my === view) el.innerHTML = `<p class="note">${errHtml(e)}</p>`; return; }
+  if (my !== view) return; // user clicked away meanwhile
   if (!info.platforms.includes(catalogPlatform)) catalogPlatform = info.platforms[0] || '';
   const groupNames = new Set(state.listings.map((l) => l.group));
-  const cell = (x) => x && x.price != null ? { v: x.price, html: `<b>${fmt(x.price)}</b> <span class="s">${esc(x.currency || '')}${x.count != null ? ` · ${x.count} offers` : ''}</span>` } : null;
+  const cell = (x) => x && x.price != null ? x : null;
   const rows = info.options.map((o) => {
-    const c = {
-      eldorado: cell(o.sites.eldorado),
-      g2g: cell(o.sites.g2g && o.sites.g2g[catalogPlatform]),
-      funpay: cell(o.sites.funpay),
-    };
-    const vals = info.sites.map((s) => c[s]?.v).filter((v) => v != null);
+    const c = { eldorado: cell(o.sites.eldorado), g2g: cell(o.sites.g2g && o.sites.g2g[catalogPlatform]), funpay: cell(o.sites.funpay) };
+    const vals = info.sites.map((s) => c[s]?.price).filter((v) => v != null);
     const best = vals.length > 1 ? Math.min(...vals) : null;
-    const group = `${info.name} ${o.amount}`;
-    const on = info.sites.filter((s) => c[s]).length;
-    return `<tr><td><b>${o.amount.toLocaleString('en-US')}</b> ${esc(info.unit)}</td>
-      ${info.sites.map((s) => `<td class="${c[s] && c[s].v === best ? 'best' : ''}">${c[s] ? c[s].html : '<span class="s">–</span>'}</td>`).join('')}
-      <td>${groupNames.has(group) ? `<a href="#" data-open="${esc(group)}">tracked ↗</a>` : `<button data-track="${o.amount}">Track on ${on} site${on === 1 ? '' : 's'}</button>`}</td></tr>`;
+    const group = `${info.name} ${o.amount}`, on = vals.length;
+    const price = (x) => x ? `<${x.price === best ? 'span class="tag"' : 'b'}>${fmt(x.price)} ${esc(x.currency || '')}</${x.price === best ? 'span' : 'b'}>${x.count != null ? ` <span class="muted">${count(x.count, 'offer')}</span>` : ''}` : '<span class="muted">–</span>';
+    return `<tr><td><b>${o.amount.toLocaleString('en-US')}</b> ${esc(info.unit)}</td>${info.sites.map((s) => `<td>${price(c[s])}</td>`).join('')}
+      <td class="r">${groupNames.has(group) ? `<a href="#" data-open="${esc(group)}">Tracked, open it</a>` : `<button class="btn" data-track="${o.amount}">Track on ${count(on, 'site')}</button>`}</td></tr>`;
   }).join('');
   el.innerHTML = `
-    <div class="head"><h2>${products.length > 1 ? `<select id="catProduct">${products.map((p) => `<option value="${esc(p.id)}"${p.id === pid ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : esc(info.name)}</h2>
-      ${info.platforms.length > 1 ? `<label class="hint">G2G platform <select id="catPlatform">${info.platforms.map((p) => `<option${p === catalogPlatform ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}</div>
-    <div class="hint">Current cheapest price for each amount on each site (checked ${ago(info.checked)}, cached 10 min). Green = cheapest. "Track" adds every site that has the amount, as one category.</div>
-    ${Object.entries(info.errors).map(([s, e]) => `<div class="err">${esc(SITE[s] || s)}: ${esc(e)}</div>`).join('')}
-    <table class="cmp cat"><tr><th>Amount</th>${info.sites.map((s) => `<th>${badge(s)}</th>`).join('')}<th></th></tr>${rows}</table>
-    <div class="hint" id="catMsg"></div>`;
-  $('#catProduct')?.addEventListener('change', (e) => browseCatalog(e.target.value));
-  $('#catPlatform')?.addEventListener('change', (e) => { catalogPlatform = e.target.value; localStorage.setItem('eptPlatform', catalogPlatform); browseCatalog(pid); });
+    <div class="head"><h2>${esc(info.name)}</h2></div>
+    ${products.length > 1 || info.platforms.length > 1 ? `<div class="inline">
+      ${products.length > 1 ? `<label>Product <select class="field" id="catProduct">${products.map((p) => `<option value="${esc(p.id)}"${p.id === pid ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+      ${info.platforms.length > 1 ? `<label>G2G platform <select class="field" id="catPlatform">${info.platforms.map((p) => `<option${p === catalogPlatform ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}</div>` : ''}
+    <p class="note">The cheapest price right now for each amount on each site, in ${esc(state.config.currency)}. Yellow is the cheapest of the row. Checked ${ago(info.checked)}, kept for 10 min. <b>Track</b> adds every site that has the amount, as one category.</p>
+    ${Object.entries(info.errors).map(([s, e]) => `<p class="note err">⚠\uFE0E ${esc(siteName(s))}: ${esc(e)}</p>`).join('')}
+    ${rows ? `<div class="scroll"><table><thead><tr><th>Amount</th>${info.sites.map((s) => `<th>${siteLabel(s)}</th>`).join('')}<th><span class="vh">Track</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No site returned any amounts for this product.</div>'}
+    <div id="catMsg" role="status"></div>`;
+  $('#catProduct')?.addEventListener('change', (e) => openCatalog(e.target.value));
+  $('#catPlatform')?.addEventListener('change', (e) => { catalogPlatform = e.target.value; localStorage.setItem('eptPlatform', catalogPlatform); openCatalog(pid); });
   el.querySelectorAll('[data-open]').forEach((a) => a.onclick = (e) => { e.preventDefault(); select('g:' + a.dataset.open); });
   el.querySelectorAll('[data-track]').forEach((b) => b.onclick = async () => {
-    b.disabled = true; $('#catMsg').textContent = 'adding…';
+    b.disabled = true; $('#catMsg').textContent = 'Adding…';
     try {
       const r = await api(`/api/catalog/${encodeURIComponent(pid)}/track`, { method: 'POST', body: JSON.stringify({ amount: Number(b.dataset.track), platform: catalogPlatform }) });
-      $('#catMsg').textContent = `Added "${r.group}". First prices arrive in a few seconds.`;
+      say(`Added "${r.group}". First prices arrive in a few seconds.`);
       picking = false; sel = 'g:' + r.group; await load(false);
-      setTimeout(() => load(false), 8000); // first snapshots are fetched in the background
-    } catch (e) { $('#catMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; }
+      setTimeout(() => load(false).catch(showError), 8000); // first snapshots are fetched in the background
+    } catch (e) { const m = $('#catMsg'); if (m) m.innerHTML = errHtml(e); else say(e.message); b.disabled = false; }
   });
 }
-$('#browseBtn').onclick = () => browseCatalog().catch((e) => { $('#detail').innerHTML = `<div class="err">${esc(e.message)}</div>`; });
+const openCatalog = (pid) => browseCatalog(pid).catch((e) => { $('#detail').innerHTML = `<p class="note">${errHtml(e)}</p>`; });
+$('#browseBtn').onclick = () => openCatalog();
 
-let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
-load(true).catch((e) => { $('#statusText').textContent = 'Server error: ' + e.message; });
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => redraw?.(), 120); });
+// text is measured for the chart, so draw again once the font is in
+document.fonts?.ready.then(() => redraw?.());
+load(true).catch(showError);
 </script>
 </body>
 </html>

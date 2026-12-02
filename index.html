@@ -13,6 +13,8 @@
   header { display:flex; align-items:center; gap:14px; padding:14px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header h1 { font-size:17px; margin:0; font-weight:650; }
   header h1 span { color:var(--accent); }
+  header .us { color:var(--muted); font-size:13px; text-decoration:none; border-bottom:1px dotted #343949; }
+  header .us:hover { color:var(--accent); border-color:var(--accent); }
   .status { color:var(--muted); font-size:12.5px; margin-left:auto; display:flex; align-items:center; gap:8px; }
   .pulse { width:8px; height:8px; border-radius:50%; background:var(--muted); }
   .pulse.on { background:var(--down); animation:p 1s infinite alternate; }
@@ -67,6 +69,7 @@
 <body>
 <header>
   <h1><span>◆</span> Game market price tracker</h1>
+  <a class="us" href="https://github.com/gabors0/eldorado-price-tracker/blob/main/userscript/eldorado-price-tracker.user.js" target="_blank" rel="noopener" title="Browser userscript that records the prices you see while browsing Eldorado">Get the userscript ↗</a>
   <div class="status"><span class="pulse" id="pulse"></span><span id="statusText">loading…</span></div>
   <button id="refreshBtn" disabled>↻ Refresh</button>
 </header>

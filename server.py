@@ -488,6 +488,20 @@ def extract_funpay(html, chosen):
     return out
 
 
+def eldorado_canonical(u):
+    """Canonical page url of an Eldorado currency/top-up page, without network calls; None for other pages.
+    Keeps only the query params that pick the listing, so it matches page_url of a tracked listing."""
+    sp = urllib.parse.parse_qs(u.query)
+    one = lambda k: (sp.get(k) or [None])[0]
+    if re.search(r"/g/(\d+)(?:-|$)", u.path):
+        keep = {f"te_v{i}": one(f"te_v{i}") for i in range(6) if one(f"te_v{i}")}
+    elif re.search(r"/t/(\d+)(?:[-/]|$)", u.path):
+        keep = {"attribute_value_id": one("attribute_value_id")} if one("attribute_value_id") else {}
+    else:
+        return None
+    return f"{BASE}{u.path}" + (("?" + urllib.parse.urlencode(keep)) if keep else "")
+
+
 def resolve_eldorado(u):
     """Eldorado page URL -> (canonical page url, [API endpoints], base name)."""
     sp = urllib.parse.parse_qs(u.query)
@@ -498,10 +512,9 @@ def resolve_eldorado(u):
     if m:  # in-game currency: ?te_v0=EU&te_v1=Area 52&te_v2=Horde
         game, category = m.group(1), "Currency"
         params = {"gameId": game, "category": category}
-        keep = {}
         for i in range(6):
             if one(f"te_v{i}"):
-                params[f"tradeEnvironmentValue{i}"] = keep[f"te_v{i}"] = one(f"te_v{i}")
+                params[f"tradeEnvironmentValue{i}"] = one(f"te_v{i}")
         params.update(pageIndex=1, pageSize=150, useNewCurrencyScores="true")
         endpoints = [API + "offers?" + urllib.parse.urlencode(params)]
     else:
@@ -511,7 +524,6 @@ def resolve_eldorado(u):
                              "item and account pages list many different things, so one price graph wouldn't mean much")
         game, category = m.group(1), "TopUp"
         params = {"gameId": game, "category": category}
-        keep = {}
         value_id = one("attribute_value_id")
         if value_id:  # e.g. 2400vbucks -> find which attribute it belongs to (fortnite-v-bucks)
             probe = get_json(API + "remainingOffers?" + urllib.parse.urlencode({**params, "pageIndex": 1, "pageSize": 1, "useNewTopUpScores": "true"}))
@@ -520,7 +532,6 @@ def resolve_eldorado(u):
             if not attr:
                 raise ValueError("Couldn't work out which option attribute_value_id refers to")
             params[attr["id"]] = value_id
-            keep["attribute_value_id"] = value_id
         params["useNewTopUpScores"] = "true"
         endpoints = [
             API + "topOffer?" + urllib.parse.urlencode({**params, "pageSize": 1}),
@@ -537,8 +548,7 @@ def resolve_eldorado(u):
     except Exception as e:  # name is cosmetic
         log("seo lookup failed:", e)
 
-    canonical = f"{BASE}{u.path}" + (("?" + urllib.parse.urlencode(keep)) if keep else "")
-    return canonical, endpoints, name
+    return eldorado_canonical(u), endpoints, name
 
 
 def fetch_listing(row, trigger):
@@ -632,6 +642,26 @@ def manual_refresh():
     return 202, {"refreshing": True, "cooldown_left": manual_cooldown_left()}
 
 
+PAGE_SYNC_GAP = 120  # seconds: page views from the userscript refresh a listing at most this often
+
+
+def refresh_page(url):
+    """Userscript sync: the admin opened this Eldorado page in their browser. Refresh its listing if it's
+    tracked; the server fetches the prices itself, so the data matches every other snapshot."""
+    u = urllib.parse.urlparse(url.strip())
+    if not re.search(r"(^|\.)eldorado\.gg$", (u.netloc or "").lower()):
+        return 400, {"error": "Not an eldorado.gg link"}
+    canonical = eldorado_canonical(u)
+    row = canonical and q("SELECT * FROM listings WHERE page_url=?", (canonical,), one=True)
+    if not row:
+        return 200, {"tracked": False, "trackable": canonical is not None}
+    refreshed = time.time() - (row["last_fetch"] or 0) >= PAGE_SYNC_GAP
+    if refreshed:
+        fetch_listing(row, "userscript")
+        row = q("SELECT * FROM listings WHERE id=?", (row["id"],), one=True)
+    return 200, {"tracked": True, "refreshed": refreshed, "listing": listing_json(row)}
+
+
 def background_loop():
     while True:
         time.sleep(60)
@@ -721,6 +751,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/refresh":
             return self.send(*manual_refresh())
+        if self.path == "/api/refresh-page":
+            if not self.is_admin():
+                return self.send(401, {"error": "Wrong or missing admin token"})
+            try:
+                return self.send(*refresh_page(str(self.body_json().get("url", ""))))
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
         if self.path not in ("/api/listings", "/api/funpay/filters"):
             return self.send(404, {"error": "not found"})
         if not self.is_admin():

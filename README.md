@@ -17,10 +17,14 @@ Eldorado has no public price API and no price history. This server builds one: *
 **Docker**
 
 ```bash
-echo "ADMIN_TOKEN=$(openssl rand -hex 16)" > .env
-docker compose up -d --build
+cp .env.example .env    # then set ADMIN_TOKEN (openssl rand -hex 16) and PUID/PGID (id -u / id -g)
+mkdir -p data
+docker compose up -d
 docker compose logs -f
 ```
+
+No image build: it runs `server.py` from this folder in the stock `python:3.12-alpine` image, so it also works as a Dockge stack.
+For a step-by-step deployment with checks (which an agent on the server can follow too), see **[DEPLOY.md](DEPLOY.md)**.
 
 **Without Docker** (Python ≥ 3.9):
 
@@ -30,17 +34,17 @@ ADMIN_TOKEN=change-me python3 server.py
 
 To run it as a service instead, see `eldorado-tracker.service`.
 
-Then open http://localhost:8080, paste an Eldorado link into the box at the bottom left, and enter the admin token when asked. The browser remembers it.
+Then open http://localhost:8095, paste an Eldorado link into the box at the bottom left, and enter the admin token when asked. The browser remembers it.
 
 ### Make it public with your Cloudflare Tunnel
 
-In the Cloudflare Zero Trust dashboard, go to **Networks → Tunnels → your tunnel → Public hostname → Add**: pick a subdomain, Service `HTTP`, URL `localhost:8080`.
+In the Cloudflare Zero Trust dashboard, go to **Networks → Tunnels → your tunnel → Public hostname → Add**: pick a subdomain, Service `HTTP`, URL `localhost:8095`. If cloudflared runs in Docker, see DEPLOY.md step 5.
 If you use a config file instead:
 
 ```yaml
 ingress:
   - hostname: prices.example.com
-    service: http://localhost:8080
+    service: http://localhost:8095
 ```
 
 ## Supported links
@@ -62,7 +66,8 @@ Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many differe
 | `BACKGROUND_MINUTES` | `0` | `>0` also collects on a timer when nobody visits, for a gap-free graph |
 | `ADMIN_TOKEN` | *(empty)* | Required to add, rename or delete. **If empty, anyone can.** |
 | `MAX_LISTINGS` | `50` | Maximum number of tracked listings |
-| `PORT` / `HOST` / `DB_PATH` | `8080` / `0.0.0.0` / `./data/prices.db` | |
+| `HOST_PORT` | `8095` | Localhost port on the host (compose) |
+| `PORT` / `HOST` / `DB_PATH` | `8080` / `0.0.0.0` / `./data/prices.db` | Inside the container / when run directly |
 
 ## How it gets prices
 

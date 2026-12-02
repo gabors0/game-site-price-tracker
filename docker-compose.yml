@@ -1,15 +1,32 @@
+# Runs the code straight from this folder in a stock Python image: no image build,
+# ~50 MB on disk, and updating is just `git pull && docker compose restart`.
+# Works as a Dockge stack too (put/clone this folder into your Dockge stacks directory).
 services:
   eldorado-tracker:
-    build: .
+    image: python:3.12-alpine
     container_name: eldorado-tracker
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8080:8080"   # only reachable locally; expose it with your Cloudflare Tunnel
+    user: "${PUID:-1000}:${PGID:-1000}"
+    working_dir: /app
+    command: ["python", "server.py"]
     volumes:
+      - ./server.py:/app/server.py:ro
+      - ./index.html:/app/index.html:ro
       - ./data:/data
+    ports:
+      # Host side only on localhost; the Cloudflare Tunnel makes it public.
+      # 8095 because 8080 is often taken (qBittorrent's default web UI).
+      - "127.0.0.1:${HOST_PORT:-8095}:8080"
     environment:
-      CURRENCY: HUF
-      REFRESH_MINUTES: "10"      # a visit refreshes prices older than this
-      BACKGROUND_MINUTES: "0"    # set e.g. 30 to also collect when nobody visits
-      MAX_LISTINGS: "50"
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}   # needed to add/rename/delete listings
+      DB_PATH: /data/prices.db
+      PYTHONUNBUFFERED: "1"
+      CURRENCY: ${CURRENCY:-HUF}
+      REFRESH_MINUTES: ${REFRESH_MINUTES:-10}
+      BACKGROUND_MINUTES: ${BACKGROUND_MINUTES:-0}
+      MAX_LISTINGS: ${MAX_LISTINGS:-50}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/listings', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3

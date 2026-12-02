@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Eldorado.gg shared price tracker - self-hosted, zero dependencies (Python 3.9+ stdlib only).
+Shared game-marketplace price tracker (Eldorado.gg + G2G) - self-hosted, zero dependencies (Python 3.9+ stdlib only).
 
 Whenever someone opens the site, listings whose newest snapshot is older than
 REFRESH_MINUTES are re-fetched from Eldorado in the background, so every visit
@@ -14,7 +14,8 @@ Environment variables:
   BACKGROUND_MINUTES=0    >0: also refresh on a timer without visitors
   ADMIN_TOKEN=            if set, required to add/rename/delete listings
   MAX_LISTINGS=50
-  ELDORADO_BASE=https://www.eldorado.gg   (override only for testing)
+  G2G_COUNTRY=HU          country G2G uses for availability
+  ELDORADO_BASE=https://www.eldorado.gg   G2G_API=https://sls.g2g.com   (override only for testing)
 """
 import csv
 import io
@@ -43,6 +44,9 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 MAX_LISTINGS = int(os.environ.get("MAX_LISTINGS", "50"))
 BASE = os.environ.get("ELDORADO_BASE", "https://www.eldorado.gg").rstrip("/")
 API = BASE + "/api/predefinedOffers/augmentedGame/"
+G2G_API = os.environ.get("G2G_API", "https://sls.g2g.com").rstrip("/")
+G2G_SITE = "https://www.g2g.com"
+G2G_COUNTRY = os.environ.get("G2G_COUNTRY", "HU").upper()
 TOP_N = 5
 WIDE_PAGE = 50  # top-up pages only show ~6 offers ranked by score; look at more to find the real minimum
 
@@ -81,6 +85,12 @@ _db.executescript(
     CREATE INDEX IF NOT EXISTS snap_idx ON snapshots(listing_id, t);
     """
 )
+_cols = {r[1] for r in _db.execute("PRAGMA table_info(listings)")}
+if "site" not in _cols:
+    _db.execute("ALTER TABLE listings ADD COLUMN site TEXT DEFAULT 'eldorado'")
+if "compare_group" not in _cols:
+    _db.execute("ALTER TABLE listings ADD COLUMN compare_group TEXT")
+_db.commit()
 
 
 def q(sql, args=(), one=False):
@@ -109,16 +119,28 @@ HEADERS = {
 }
 
 
+G2G_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "User-Agent": HEADERS["User-Agent"],
+    "Origin": G2G_SITE,
+    "Referer": G2G_SITE + "/",
+}
+
+
 def get_json(url):
-    req = urllib.request.Request(url, headers={**HEADERS, "Referer": BASE + "/"})
+    is_g2g = url.startswith(G2G_API)
+    hdrs = G2G_HEADERS if is_g2g else {**HEADERS, "Referer": BASE + "/"}
+    site = "G2G" if is_g2g else "Eldorado"
+    req = urllib.request.Request(url, headers=hdrs)
     try:
         with urllib.request.urlopen(req, timeout=25) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         hint = " (blocked by Cloudflare?)" if e.code in (403, 429, 503) else ""
-        raise RuntimeError(f"Eldorado answered HTTP {e.code}{hint}") from None
+        raise RuntimeError(f"{site} answered HTTP {e.code}{hint}") from None
     except urllib.error.URLError as e:
-        raise RuntimeError(f"Can't reach Eldorado: {e.reason}") from None
+        raise RuntimeError(f"Can't reach {site}: {e.reason}") from None
 
 
 def money(v):
@@ -173,6 +195,9 @@ def extract_offers(payload):
 
 
 def unit_label(unit):
+    g = re.match(r"^\s*([KMB])\s+\S", unit or "")  # G2G: "K Gold" = price per 1,000
+    if g:
+        return "per 1" + g.group(1)
     m = re.match(r"^Unit(\d+)$", unit or "", re.I)
     if not m or m.group(1) == "1":
         return ""
@@ -206,10 +231,63 @@ def compute_stats(offers):
 
 
 def resolve_page(page_url):
-    """Eldorado page URL -> (canonical page url, [API endpoints], base name)."""
+    """Marketplace page URL -> (site, canonical page url, [API endpoints], base name)."""
     u = urllib.parse.urlparse(page_url.strip())
-    if not re.search(r"(^|\.)eldorado\.gg$", u.netloc or "", re.I):
-        raise ValueError("That's not an eldorado.gg link")
+    host = (u.netloc or "").lower()
+    if re.search(r"(^|\.)eldorado\.gg$", host):
+        return ("eldorado",) + resolve_eldorado(u)
+    if re.search(r"(^|\.)g2g\.com$", host):
+        return ("g2g",) + resolve_g2g(u)
+    raise ValueError("Paste a link from eldorado.gg or g2g.com")
+
+
+def resolve_g2g(u):
+    """G2G product card: /categories/<seo>/offer/group?fa=<attrs>&region_id=<id>."""
+    m = re.match(r"^/categories/([^/]+)/offer/group/?$", u.path)
+    sp = urllib.parse.parse_qs(u.query)
+    fa = (sp.get("fa") or [""])[0]
+    if not m or not fa:
+        raise ValueError("Open a specific product on G2G first (click a card such as '2,400 V-Bucks' or a server), "
+                         "then copy that link - it contains /offer/group?fa=...")
+    seo = m.group(1)
+    region = (sp.get("region_id") or [""])[0]
+    params = {"seo_term": seo, "filter_attr": fa}
+    if region:
+        params["region_id"] = region
+    params.update(page_size=20, group=0, currency=CURRENCY, country=G2G_COUNTRY, sort="lowest_price", v="v2")
+    endpoints = [G2G_API + "/v3/offer/search?" + urllib.parse.urlencode(params)]
+    name = seo.replace("-", " ").title()
+    try:
+        info = get_json(G2G_API + "/v3/offer/product/seo_info?" + urllib.parse.urlencode({"seo_term": seo, "tree_version": "v2"}))
+        title = (((info.get("payload") or {}).get("seo_meta") or {}).get("meta_title") or {}).get("en") or ""
+        title = re.split(r"\s+[-|]\s+", title)[0].strip()  # "Buy WoW Gold - Cheap ..." -> "Buy WoW Gold"
+        if title:
+            name = re.sub(r"^buy\s+", "", title, flags=re.I)
+    except Exception as e:
+        log("g2g seo lookup failed:", e)
+    keep = {"fa": fa, **({"region_id": region} if region else {})}
+    canonical = f"{G2G_SITE}{u.path}?" + urllib.parse.urlencode(keep)
+    return canonical, endpoints, name
+
+
+def extract_g2g(payload):
+    out = []
+    for r in ((payload or {}).get("payload") or {}).get("results") or []:
+        price = r.get("converted_unit_price")
+        if not isinstance(price, (int, float)) or price <= 0:
+            continue
+        usd = r.get("unit_price_in_usd")
+        out.append({
+            "price": float(price), "currency": r.get("display_currency") or CURRENCY,
+            "usd": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
+            "qty": r.get("available_qty") if isinstance(r.get("available_qty"), (int, float)) else None,
+            "seller": r.get("username"), "variant": [r["title"]] if r.get("title") else [], "unit": r.get("unit_name"),
+        })
+    return out
+
+
+def resolve_eldorado(u):
+    """Eldorado page URL -> (canonical page url, [API endpoints], base name)."""
     sp = urllib.parse.parse_qs(u.query)
     one = lambda k: (sp.get(k) or [None])[0]
     alias = u.path.strip("/").split("/")[0]
@@ -267,7 +345,8 @@ def fetch_listing(row, trigger):
         for i, ep in enumerate(json.loads(row["endpoints"])):
             if i:
                 time.sleep(1 + random.random())
-            for o in extract_offers(get_json(ep)):
+            extractor = extract_g2g if (row["site"] or "eldorado") == "g2g" else extract_offers
+            for o in extractor(get_json(ep)):
                 by_id.setdefault((o["seller"], o["price"], o["qty"]), o)
         offers = list(by_id.values())
         if not offers:
@@ -339,7 +418,7 @@ def listing_json(row):
     base = row["custom_name"] or row["name"]
     name = base if row["custom_name"] or not row["variant"] or row["variant"].lower() in base.lower() else f"{base} — {row['variant']}"
     return {
-        "id": row["id"], "name": name, "page_url": row["page_url"], "currency": row["currency"], "unit": row["unit"],
+        "id": row["id"], "name": name, "page_url": row["page_url"], "site": row["site"] or "eldorado", "group": row["compare_group"], "currency": row["currency"], "unit": row["unit"],
         "last_fetch": row["last_fetch"], "last_error": row["last_error"],
         "last": dict(last) if last else None,
         "change_24h": ((last["min"] - day["min"]) / day["min"] * 100) if last and day and day["min"] else None,
@@ -349,7 +428,7 @@ def listing_json(row):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "EldoradoTracker/1.0"
+    server_version = "PriceTracker/1.1"
 
     def log_message(self, fmt, *args):
         pass  # quiet; fetches are logged instead
@@ -415,11 +494,11 @@ class Handler(BaseHTTPRequestHandler):
             url = str(self.body_json().get("url", ""))
             if q("SELECT COUNT(*) c FROM listings", one=True)["c"] >= MAX_LISTINGS:
                 raise ValueError(f"Limit of {MAX_LISTINGS} listings reached")
-            canonical, endpoints, name = resolve_page(url)
+            site, canonical, endpoints, name = resolve_page(url)
             if q("SELECT id FROM listings WHERE page_url=?", (canonical,), one=True):
                 raise ValueError("Already tracked")
-            lid = execute("INSERT INTO listings (page_url,name,endpoints,created) VALUES (?,?,?,?)",
-                          (canonical, name, json.dumps(endpoints), time.time()))
+            lid = execute("INSERT INTO listings (site,page_url,name,endpoints,created) VALUES (?,?,?,?,?)",
+                          (site, canonical, name, json.dumps(endpoints), time.time()))
         except (ValueError, RuntimeError) as e:
             return self.send(400, {"error": str(e)})
         row = q("SELECT * FROM listings WHERE id=?", (lid,), one=True)
@@ -432,8 +511,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "not found"})
         if not self.is_admin():
             return self.send(401, {"error": "Wrong or missing admin token"})
-        name = str(self.body_json().get("name", "")).strip()[:120] or None
-        execute("UPDATE listings SET custom_name=? WHERE id=?", (name, int(m.group(1))))
+        body = self.body_json()
+        if "name" in body:
+            name = str(body.get("name") or "").strip()[:120] or None
+            execute("UPDATE listings SET custom_name=? WHERE id=?", (name, int(m.group(1))))
+        if "group" in body:
+            group = str(body.get("group") or "").strip()[:60] or None
+            execute("UPDATE listings SET compare_group=? WHERE id=?", (group, int(m.group(1))))
         return self.send(200, {"ok": True})
 
     def do_DELETE(self):

@@ -1,6 +1,6 @@
 # Deploying on the home server (written so an agent can follow it)
 
-Target: the S920 home server. It already runs a Docker stack managed with Dockge
+Target: the S920 home server. The app tracks Eldorado.gg and G2G prices. It already runs a Docker stack managed with Dockge
 and a Cloudflare Tunnel. The goal is to run the tracker as a Docker Compose stack
 on `127.0.0.1:8095` and publish it through the existing tunnel.
 
@@ -27,6 +27,17 @@ head -c 300 /tmp/eld.json; echo
 ```
 
 **Check:** prints `200`, and the JSON contains `"results"` and `"currency":"HUF"`.
+
+Same test for G2G:
+
+```bash
+curl -s -o /tmp/g2g.json -w "%{http_code}\n" -H 'Accept: application/json' -H 'Origin: https://www.g2g.com' \
+  -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' \
+  'https://sls.g2g.com/v3/offer/search?seo_term=wow-gold&filter_attr=lgc_2299_platform:lgc_2299_platform_40012&region_id=dfced32f-2f0a-4df5-a218-1e068cfadffa&page_size=3&group=0&currency=HUF&country=HU&sort=lowest_price&v=v2'
+head -c 300 /tmp/g2g.json; echo
+```
+
+**Check:** prints `200`, and the JSON contains `"converted_unit_price"`. If only G2G fails, carry on: Eldorado still works. Just include the failure in the report.
 `403`/`503` or an HTML page means Cloudflare is blocking the server. Stop and report it, because nothing after this step will work.
 
 ## 1. Get the code

@@ -1,8 +1,8 @@
-# Eldorado price tracker
+# Game market price tracker
 
-Shared, self-hosted price history for [Eldorado.gg](https://www.eldorado.gg) listings: V-Bucks amounts, WoW gold per server, Robux, and so on.
+Shared, self-hosted price history for game-currency and top-up listings on **[Eldorado.gg](https://www.eldorado.gg)** and **[G2G](https://www.g2g.com)**: V-Bucks amounts, WoW gold per server, and so on. You can compare the same product across both sites on one chart.
 
-Eldorado has no public price API and no price history. This server builds one: **every time someone opens the site**, listings whose newest snapshot is older than `REFRESH_MINUTES` are re-fetched from Eldorado in the background, and everyone sees the same graphs.
+Neither site offers price history. This server builds one: **every time someone opens the site**, listings whose newest snapshot is older than `REFRESH_MINUTES` are re-fetched from Eldorado in the background, and everyone sees the same graphs.
 
 ![Screenshot (demo data)](docs/screenshot.png)
 
@@ -10,6 +10,7 @@ Eldorado has no public price API and no price history. This server builds one: *
 - Tracks the cheapest price, the average of the 5 cheapest, the median, the offer count, the cheapest seller, and a USD equivalent
 - Visits are rate-limited: one refresh pass at a time, at most every `REFRESH_MINUTES` per listing, with 1.5–3 s between requests to Eldorado
 - Adding, renaming and deleting listings require `ADMIN_TOKEN`. Viewing is open to everyone.
+- **Comparison groups:** put e.g. "2400 V-Bucks" from Eldorado and from G2G in one group to see both on one chart, with which site is cheapest right now
 - CSV export per listing
 
 ## Run it
@@ -54,7 +55,11 @@ ingress:
 | Currency `/g/` | `…/buy-wow-gold/g/0-0-0?te_v0=EU&te_v1=Area%2052&te_v2=Horde` | WoW Gold — EU · Area 52 · Horde (per 1K) |
 | Top-up `/t/` | `…/fortnite-vbucks/t/16?attribute_value_id=2400vbucks` | Fortnite V-Bucks — 2400 V-Bucks |
 
-Copy the link **after** choosing the server or amount on Eldorado, because those choices are part of the URL.
+| G2G product | `…g2g.com/categories/fn-top-up/offer/group?fa=…&region_id=…` | Fn — PC - Epic > 2,400 V****** (rename it, G2G masks the word) |
+| G2G gold | `…g2g.com/categories/wow-gold/offer/group?fa=…&region_id=…` | WoW Gold — Area 52 [US] - Horde (per 1K) |
+
+On Eldorado, copy the link **after** choosing the server or amount, because those choices are part of the URL.
+On G2G, click a specific product card first. A plain category link (`/categories/fn-top-up`) mixes every product together, so it's rejected.
 Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many different things, so one price line for the page wouldn't mean anything.
 
 ## Settings (environment variables)
@@ -66,17 +71,28 @@ Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many differe
 | `BACKGROUND_MINUTES` | `0` | `>0` also collects on a timer when nobody visits, for a gap-free graph |
 | `ADMIN_TOKEN` | *(empty)* | Required to add, rename or delete. **If empty, anyone can.** |
 | `MAX_LISTINGS` | `50` | Maximum number of tracked listings |
+| `G2G_COUNTRY` | `HU` | Country G2G uses for availability |
 | `HOST_PORT` | `8095` | Localhost port on the host (compose) |
 | `PORT` / `HOST` / `DB_PATH` | `8080` / `0.0.0.0` / `./data/prices.db` | Inside the container / when run directly |
 
 ## How it gets prices
 
-It calls the same internal JSON endpoints Eldorado's own pages use:
+It calls the same internal JSON endpoints the sites' own pages use.
+
+**G2G:** `sls.g2g.com/v3/offer/search?seo_term=…&filter_attr=…&region_id=…&currency=HUF&sort=lowest_price`, the cheapest 20 offers, already converted to your currency by G2G.
+
+**Eldorado:**
 
 - currency pages: `/api/predefinedOffers/augmentedGame/offers?gameId=…&category=Currency&tradeEnvironmentValue0=…`
 - top-ups: `…/topOffer` and `…/remainingOffers?…&<attribute>=<value>`. The two are merged, and up to 50 offers are checked rather than the 6 the page shows, because the page ranks offers by seller score, not price.
 
-These are undocumented and can change. If a listing shows **⚠ error**, the detail view shows the reason. A `403`/`503` usually means Cloudflare is blocking the server's requests.
+## Comparing sites
+
+Open a listing, click **Add to comparison**, and type a group name. Use the same name for the matching listing on the other site.
+The group view lists them cheapest first, shows how much more expensive each one is than the best, and overlays their cheapest prices on one chart.
+If the listings use different currencies, they're compared in USD. If their units differ (e.g. per 1K vs per 1), the page warns you.
+
+These endpoints are undocumented and can change. If a listing shows **⚠ error**, the detail view shows the reason. A `403`/`503` usually means Cloudflare is blocking the server's requests.
 
 ## Notes
 

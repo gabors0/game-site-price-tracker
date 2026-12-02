@@ -106,9 +106,9 @@ How the sites are asked:
 
 Amounts are matched by number. Results are cached for 10 minutes.
 
-Products live in `catalog.json`. To add one, copy the Fortnite entry and fill in where the product lives on each site, leaving out sites that don't sell it:
+Products live in `catalog.json`. To add one, copy the Fortnite entry and fill in where the product lives on each site, leaving out sites that don't sell it. The `//` comments here are only explanations; JSON doesn't allow them, so leave them out of the real file:
 
-```json
+```jsonc
 "fortnite-vbucks": {
   "name": "Fortnite V-Bucks", "unit": "V-Bucks",
   "eldorado": { "gameId": "16", "seoAlias": "fortnite-vbucks" },       // from …eldorado.gg/fortnite-vbucks/t/16

@@ -19,7 +19,9 @@
   .pulse { width:8px; height:8px; border-radius:50%; background:var(--muted); }
   .pulse.on { background:var(--down); animation:p 1s infinite alternate; }
   @keyframes p { to { opacity:.25 } }
-  main { display:grid; grid-template-columns:330px 1fr; min-height:calc(100vh - 57px); }
+  body { display:flex; flex-direction:column; height:100vh; } header { flex:none; }
+  main { display:grid; grid-template-columns:330px 1fr; flex:1; min-height:0; }
+  aside { min-height:0; } section { overflow:auto; }
   aside { border-right:1px solid var(--line); display:flex; flex-direction:column; }
   .list { flex:1; overflow:auto; }
   .card { padding:11px 16px; border-bottom:1px solid var(--line2); cursor:pointer; display:grid; grid-template-columns:1fr 84px; gap:4px 10px; }
@@ -61,10 +63,11 @@
   .sect { padding:8px 16px 4px; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
   table.cmp { border-collapse:collapse; font-size:13px; }
   table.cmp td, table.cmp th { padding:5px 14px 5px 0; text-align:left; font-variant-numeric:tabular-nums; }
+  table.cat td.best b { color:var(--down); } table.cat a { color:var(--muted); } table.cat td .s { color:var(--muted); font-size:12px; } table.cat tr:hover td { background:#161a23; }
   table.cmp th { color:var(--muted); font-weight:500; font-size:12px; }
   .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:7px; vertical-align:-1px; }
   .empty { color:var(--muted); padding:40px 22px; max-width:560px; line-height:1.6; }
-  @media (max-width:820px) { main { grid-template-columns:1fr; } aside { border-right:0; border-bottom:1px solid var(--line); max-height:45vh; } }
+  @media (max-width:820px) { body { height:auto; display:block; } main { grid-template-columns:1fr; } section { overflow:visible; } aside { border-right:0; border-bottom:1px solid var(--line); max-height:45vh; } }
 </style>
 </head>
 <body>
@@ -77,7 +80,8 @@
 <main>
   <aside>
     <div class="list" id="list"></div>
-    <form class="add" id="addForm">
+    <div style="padding:12px 16px 0;border-top:1px solid var(--line)"><button type="button" id="browseBtn" style="width:100%">☰ Browse products (track on every site at once)</button></div>
+    <form class="add" id="addForm" style="border-top:0">
       <input id="addUrl" placeholder="Paste an Eldorado, G2G or FunPay link" autocomplete="off">
       <div style="display:flex;gap:8px;align-items:center">
         <button class="primary" id="addBtn">Track it</button>
@@ -180,7 +184,7 @@ function listingCard(l, nested) {
 function renderList() {
   const gs = groups();
   let html = '';
-  for (const [name, ls] of [...gs].sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [name, ls] of [...gs].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
     const live = ls.filter((l) => l.last);
     const cmp = (l) => (new Set(ls.map((x) => x.currency)).size > 1 ? l.last.min_usd : l.last.min);
     const best = [...live].sort((a, b) => cmp(a) - cmp(b))[0];
@@ -385,6 +389,58 @@ async function funpayPicker(url) {
     } catch (e) { $('#fpMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; $('#fpSave').disabled = false; }
   };
 }
+
+// Product catalog (catalog.json on the server): every amount of a product with each site's current
+// cheapest price; one click tracks that amount on all sites, as one category.
+let catalogPlatform = localStorage.getItem('eptPlatform') || '';
+async function browseCatalog(pid) {
+  const el = $('#detail');
+  sel = null; picking = true; renderList();
+  const products = await api('/api/catalog');
+  if (!products.length) { el.innerHTML = '<div class="empty">No products in catalog.json on the server yet.</div>'; return; }
+  pid = pid || products[0].id;
+  el.innerHTML = `<div class="empty">Asking ${products.find((p) => p.id === pid)?.sites.map((x) => SITE[x]).join(', ')} what they have… (FunPay's page is big, this can take ~10 s)</div>`;
+  let info;
+  try { info = await api('/api/catalog/' + encodeURIComponent(pid)); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (!picking) return; // user clicked away meanwhile
+  if (!info.platforms.includes(catalogPlatform)) catalogPlatform = info.platforms[0] || '';
+  const groupNames = new Set(state.listings.map((l) => l.group));
+  const cell = (x) => x && x.price != null ? { v: x.price, html: `<b>${fmt(x.price)}</b> <span class="s">${esc(x.currency || '')}${x.count != null ? ` · ${x.count} offers` : ''}</span>` } : null;
+  const rows = info.options.map((o) => {
+    const c = {
+      eldorado: cell(o.sites.eldorado),
+      g2g: cell(o.sites.g2g && o.sites.g2g[catalogPlatform]),
+      funpay: cell(o.sites.funpay),
+    };
+    const vals = info.sites.map((s) => c[s]?.v).filter((v) => v != null);
+    const best = vals.length > 1 ? Math.min(...vals) : null;
+    const group = `${info.name} ${o.amount}`;
+    const on = info.sites.filter((s) => c[s]).length;
+    return `<tr><td><b>${o.amount.toLocaleString('en-US')}</b> ${esc(info.unit)}</td>
+      ${info.sites.map((s) => `<td class="${c[s] && c[s].v === best ? 'best' : ''}">${c[s] ? c[s].html : '<span class="s">–</span>'}</td>`).join('')}
+      <td>${groupNames.has(group) ? `<a href="#" data-open="${esc(group)}">tracked ↗</a>` : `<button data-track="${o.amount}">Track on ${on} site${on === 1 ? '' : 's'}</button>`}</td></tr>`;
+  }).join('');
+  el.innerHTML = `
+    <div class="head"><h2>${products.length > 1 ? `<select id="catProduct">${products.map((p) => `<option value="${esc(p.id)}"${p.id === pid ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : esc(info.name)}</h2>
+      ${info.platforms.length > 1 ? `<label class="hint">G2G platform <select id="catPlatform">${info.platforms.map((p) => `<option${p === catalogPlatform ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}</div>
+    <div class="hint">Current cheapest price for each amount on each site (checked ${ago(info.checked)}, cached 10 min). Green = cheapest. "Track" adds every site that has the amount, as one category.</div>
+    ${Object.entries(info.errors).map(([s, e]) => `<div class="err">${esc(SITE[s] || s)}: ${esc(e)}</div>`).join('')}
+    <table class="cmp cat"><tr><th>Amount</th>${info.sites.map((s) => `<th>${badge(s)}</th>`).join('')}<th></th></tr>${rows}</table>
+    <div class="hint" id="catMsg"></div>`;
+  $('#catProduct')?.addEventListener('change', (e) => browseCatalog(e.target.value));
+  $('#catPlatform')?.addEventListener('change', (e) => { catalogPlatform = e.target.value; localStorage.setItem('eptPlatform', catalogPlatform); browseCatalog(pid); });
+  el.querySelectorAll('[data-open]').forEach((a) => a.onclick = (e) => { e.preventDefault(); select('g:' + a.dataset.open); });
+  el.querySelectorAll('[data-track]').forEach((b) => b.onclick = async () => {
+    b.disabled = true; $('#catMsg').textContent = 'adding…';
+    try {
+      const r = await api(`/api/catalog/${encodeURIComponent(pid)}/track`, { method: 'POST', body: JSON.stringify({ amount: Number(b.dataset.track), platform: catalogPlatform }) });
+      $('#catMsg').textContent = `Added "${r.group}". First prices arrive in a few seconds.`;
+      picking = false; sel = 'g:' + r.group; await load(false);
+      setTimeout(() => load(false), 8000); // first snapshots are fetched in the background
+    } catch (e) { $('#catMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; }
+  });
+}
+$('#browseBtn').onclick = () => browseCatalog().catch((e) => { $('#detail').innerHTML = `<div class="err">${esc(e.message)}</div>`; });
 
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
 load(true).catch((e) => { $('#statusText').textContent = 'Server error: ' + e.message; });

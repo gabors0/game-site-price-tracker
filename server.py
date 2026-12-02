@@ -488,6 +488,181 @@ def extract_funpay(html, chosen):
     return out
 
 
+# ---------------------------------------------------------------- product catalog
+# catalog.json says where a product lives on each site. Discovery asks every site which amounts
+# it has (and the current cheapest price), matches them by number, and tracking one amount
+# creates the per-site listings together in one category.
+_disc_cache = {}
+_disc_lock = threading.Lock()
+
+
+def load_catalog():
+    try:
+        data = json.loads((HERE / "catalog.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+def parse_amount(text):
+    m = re.search(r"\d[\d,.\s]*", text or "")
+    if not m:
+        return None
+    digits = re.sub(r"[^\d]", "", m.group(0))
+    return int(digits) if digits else None
+
+
+def discover(pid):
+    cat = load_catalog().get(pid)
+    if not cat:
+        raise ValueError("Unknown product")
+    with _disc_lock:
+        hit = _disc_cache.get(pid)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+    unit = cat.get("unit", "")
+    opts, errors, platforms = {}, {}, []
+    slot = lambda n: opts.setdefault(n, {"amount": n, "sites": {}})
+
+    if "eldorado" in cat:
+        e = cat["eldorado"]
+        try:
+            attrs = get_json(f"{BASE}/api/library/{e['gameId']}/TopUp/attributes/offers?locale=en-US")
+            try:
+                prices = {p["attributeValueId"]: p for p in get_json(f"{BASE}/api/predefinedOffers/topUps/{e['gameId']}/topOffersPrices?useNewTopUpScores=true")}
+            except Exception:
+                prices = {}
+            for a in attrs or []:
+                for v in a.get("selectValues") or []:
+                    if unit and unit.lower() not in (v.get("name") or "").lower():
+                        continue  # e.g. "Fortnite Crew - 1 Month"
+                    n = parse_amount(v.get("name"))
+                    if not n:
+                        continue
+                    pr = prices.get(v["id"]) or {}
+                    price = money(pr.get("pricePerUnitWithDiscount")) or money(pr.get("price"))
+                    slot(n)["sites"]["eldorado"] = {
+                        "label": v["name"], "price": price[0] if price else None, "currency": price[1] if price else None,
+                        "url": f"{BASE}/{e['seoAlias']}/t/{e['gameId']}?attribute_value_id={urllib.parse.quote(v['id'])}",
+                    }
+        except Exception as ex:
+            errors["eldorado"] = str(ex)
+
+    if "g2g" in cat:
+        g = cat["g2g"]
+        try:
+            cards = []
+            for page in (1, 2, 3):
+                res = (get_json(G2G_API + "/v3/offer/search?" + urllib.parse.urlencode({
+                    "seo_term": g["seoTerm"], "group": 1, "page_size": 48, "page": page, "currency": CURRENCY,
+                    "country": G2G_COUNTRY, "sort": "lowest_price", "v": "v2"})).get("payload") or {}).get("results") or []
+                cards += res
+                if len(res) < 48:
+                    break
+            for c in cards:
+                platform, _, rest = (c.get("title") or "").rpartition(" > ")
+                n = parse_amount(rest) if re.match(r"^\s*\d", rest) else None
+                attrs = c.get("offer_group_attributes") or c.get("filter_attributes") or {}
+                if not n or not attrs:
+                    continue
+                platform = platform or "Any"
+                if platform not in platforms:
+                    platforms.append(platform)
+                fa = "|".join(f"{col}:{ds}" for col, vals in attrs.items() for ds in vals)
+                card_q = {"fa": fa, **({"region_id": c["region_id"]} if c.get("region_id") else {})}
+                slot(n)["sites"].setdefault("g2g", {})[platform] = {
+                    "label": c["title"], "price": c.get("converted_unit_price"), "currency": c.get("display_currency") or CURRENCY,
+                    "count": c.get("total_offer"), "url": f"{G2G_SITE}/categories/{g['seoTerm']}/offer/group?" + urllib.parse.urlencode(card_q),
+                }
+            pref = g.get("platforms") or []
+            platforms.sort(key=lambda x: pref.index(x) if x in pref else len(pref))
+        except Exception as ex:
+            errors["g2g"] = str(ex)
+
+    if "funpay" in cat:
+        f = cat["funpay"]
+        try:
+            page = f"{FUNPAY_BASE}/en/lots/{f['lots']}/"
+            parsed = parse_funpay(funpay_html(page))
+            qty = next((x for x in parsed["filters"] if x["key"] == "f-quantity"), None)
+            for o in (qty or {}).get("options", []):
+                n = parse_amount(o["value"]) if o["value"].strip().isdigit() else None
+                if not n:
+                    continue
+                chosen = {**f.get("filters", {}), "f-quantity": o["value"]}
+                rows = [r for r in parsed["rows"] if funpay_match(r, chosen) and r["currency"]]
+                if not rows:
+                    continue
+                cheapest = min(r["price"] * rate(r["currency"], CURRENCY) for r in rows)
+                slot(n)["sites"]["funpay"] = {"label": f"{o['label']} · {f.get('filtersLabel', '')}".strip(" ·"),
+                                              "price": cheapest, "currency": CURRENCY, "count": len(rows), "url": page, "filters": chosen}
+        except Exception as ex:
+            errors["funpay"] = str(ex)
+
+    result = {"id": pid, "name": cat.get("name", pid), "unit": unit, "sites": [s for s in ("eldorado", "g2g", "funpay") if s in cat],
+              "platforms": platforms, "errors": errors, "options": [opts[n] for n in sorted(opts)], "checked": time.time()}
+    with _disc_lock:
+        _disc_cache[pid] = (time.time(), result)
+    return result
+
+
+def create_listing(site, canonical, endpoints, name, params=None, variant="", group=None):
+    """Insert a listing, or just (re)assign the category if that exact listing already exists. Returns (id, created)."""
+    row = q("SELECT id FROM listings WHERE page_url=?", (canonical,), one=True)
+    if row:
+        if group:
+            execute("UPDATE listings SET compare_group=? WHERE id=?", (group, row["id"]))
+        return row["id"], False
+    if q("SELECT COUNT(*) c FROM listings", one=True)["c"] >= MAX_LISTINGS:
+        raise ValueError(f"Limit of {MAX_LISTINGS} listings reached")
+    lid = execute("INSERT INTO listings (site,page_url,name,endpoints,created,params,variant,compare_group) VALUES (?,?,?,?,?,?,?,?)",
+                  (site, canonical, name, json.dumps(endpoints), time.time(),
+                   json.dumps(params) if params is not None else None, variant, group))
+    return lid, True
+
+
+def track_catalog(pid, amount, platform=None):
+    info = discover(pid)
+    opt = next((o for o in info["options"] if o["amount"] == int(amount)), None)
+    if not opt:
+        raise ValueError(f"No site offers {amount} {info['unit']}")
+    group = f"{info['name']} {amount}"
+    made, new_ids = [], []
+    sites = opt["sites"]
+    if "eldorado" in sites:
+        canonical, endpoints, name = resolve_eldorado(urllib.parse.urlparse(sites["eldorado"]["url"]))
+        made.append(("eldorado",) + create_listing("eldorado", canonical, endpoints, name, group=group))
+    plat = None
+    if "g2g" in sites:
+        g = sites["g2g"]
+        plat = platform if platform in g else next((p for p in info["platforms"] if p in g), None)
+        if plat:
+            canonical, endpoints, name = resolve_g2g(urllib.parse.urlparse(g[plat]["url"]))
+            made.append(("g2g",) + create_listing("g2g", canonical, endpoints, name, variant=g[plat]["label"], group=group))
+    if "funpay" in sites:
+        fp = sites["funpay"]
+        canonical, endpoints, name, params, variant = resolve_funpay(urllib.parse.urlparse(fp["url"]), fp["filters"])
+        made.append(("funpay",) + create_listing("funpay", canonical, endpoints, name, params, variant, group=group))
+    new_ids = [lid for _, lid, created in made if created]
+    # readable names for new listings (G2G masks the unit, FunPay's filter names are long)
+    nice = {"eldorado": f"{info['name']} — {amount} {info['unit']}",
+            "g2g": f"{info['name']} — {plat if 'g2g' in sites and plat else ''} · {amount} {info['unit']}",
+            "funpay": f"{info['name']} — {(sites.get('funpay') or {}).get('label', '').split(' · ', 1)[-1]} · {amount} {info['unit']}"}
+    for site, lid, created in made:
+        if created:
+            execute("UPDATE listings SET custom_name=? WHERE id=?", (nice[site].replace("—  · ", "— "), lid))
+
+    def first_snapshots():
+        for i, lid in enumerate(new_ids):
+            if i:
+                time.sleep(1.5)
+            row = q("SELECT * FROM listings WHERE id=?", (lid,), one=True)
+            if row:
+                fetch_listing(row, "added")
+    threading.Thread(target=first_snapshots, daemon=True).start()
+    return {"group": group, "listings": [{"site": s, "id": lid, "new": c} for s, lid, c in made]}
+
+
 def resolve_eldorado(u):
     """Eldorado page URL -> (canonical page url, [API endpoints], base name)."""
     sp = urllib.parse.parse_qs(u.query)
@@ -699,6 +874,17 @@ class Handler(BaseHTTPRequestHandler):
                            "refresh_cooldown_minutes": REFRESH_COOLDOWN_MINUTES,
                            "needs_token": bool(ADMIN_TOKEN), "currency": CURRENCY, "max_listings": MAX_LISTINGS},
             })
+        if p == "/api/catalog":
+            return self.send(200, [{"id": k, "name": v.get("name", k), "unit": v.get("unit", ""),
+                                    "sites": [s for s in ("eldorado", "g2g", "funpay") if s in v]} for k, v in load_catalog().items()])
+        m = re.fullmatch(r"/api/catalog/([\w-]+)", p)
+        if m:
+            if not self.is_admin():
+                return self.send(401, {"error": "Wrong or missing admin token"})
+            try:
+                return self.send(200, discover(m.group(1)))
+            except (ValueError, RuntimeError) as e:
+                return self.send(400, {"error": str(e)})
         m = re.fullmatch(r"/api/listings/(\d+)/history", p)
         if m:
             since = float((qs.get("since") or ["0"])[0])
@@ -721,6 +907,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/refresh":
             return self.send(*manual_refresh())
+        m = re.fullmatch(r"/api/catalog/([\w-]+)/track", self.path)
+        if m:
+            if not self.is_admin():
+                return self.send(401, {"error": "Wrong or missing admin token"})
+            try:
+                body = self.body_json()
+                return self.send(201, track_catalog(m.group(1), int(body.get("amount")), body.get("platform")))
+            except (ValueError, RuntimeError, TypeError) as e:
+                return self.send(400, {"error": str(e)})
         if self.path not in ("/api/listings", "/api/funpay/filters"):
             return self.send(404, {"error": "not found"})
         if not self.is_admin():

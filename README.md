@@ -95,9 +95,34 @@ It calls the same internal JSON endpoints the sites' own pages use.
 - currency pages: `/api/predefinedOffers/augmentedGame/offers?gameId=…&category=Currency&tradeEnvironmentValue0=…`
 - top-ups: `…/topOffer` and `…/remainingOffers?…&<attribute>=<value>`. The two are merged, and up to 50 offers are checked rather than the 6 the page shows, because the page ranks offers by seller score, not price.
 
+## Product catalog: track one amount on every site
+
+Click **☰ Browse products** to see every amount of a product, with each site's current cheapest price (the cheapest is in green). **Track on N sites** adds the matching listing on every site that has that amount, together in one category such as "Fortnite V-Bucks 4500".
+
+How the sites are asked:
+- **Eldorado:** the amount list from `/api/library/<gameId>/TopUp/attributes/offers`, the tile prices from `/api/predefinedOffers/topUps/<gameId>/topOffersPrices`
+- **G2G:** every product card in the category from `sls.g2g.com/v3/offer/search?group=1` (titles like "PC - Epic > 4,500 V******"). Pick the G2G platform in the table header.
+- **FunPay:** the amount filter on the category page, combined with the filters in the catalog entry
+
+Amounts are matched by number. Results are cached for 10 minutes.
+
+Products live in `catalog.json`. To add one, copy the Fortnite entry and fill in where the product lives on each site, leaving out sites that don't sell it:
+
+```json
+"fortnite-vbucks": {
+  "name": "Fortnite V-Bucks", "unit": "V-Bucks",
+  "eldorado": { "gameId": "16", "seoAlias": "fortnite-vbucks" },       // from …eldorado.gg/fortnite-vbucks/t/16
+  "g2g": { "seoTerm": "fn-top-up", "platforms": ["PC - Epic", "Xbox"] }, // from …g2g.com/categories/fn-top-up; platform order = preference
+  "funpay": { "lots": 928, "filters": { "f-type2": "Официально (рекомендуется)", "f-obtaining": "С заходом на аккаунт" },
+              "filtersLabel": "Officially · By logging in" }           // filter values exactly as in FunPay's page (Russian)
+}
+```
+
+`unit` must appear in Eldorado's option names (e.g. "4500 V-Bucks"), which keeps "Fortnite Crew" options out. Only top-up style products (`/t/` on Eldorado) work in the catalog for now. Restart the container after editing.
+
 ## Comparing sites
 
-Open a listing, click **Add to comparison**, and type a group name. Use the same name for the matching listing on the other site.
+Use **Browse products** (above), or do it by hand: open a listing, click **Set category**, and type a name. Use the same name for the matching listing on the other site.
 The group view lists them cheapest first, shows how much more expensive each one is than the best, and overlays their cheapest prices on one chart.
 If the listings use different currencies, they're compared in USD. If their units differ (e.g. per 1K vs per 1), the page warns you.
 

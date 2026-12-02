@@ -12,6 +12,7 @@ services:
     volumes:
       - ./server.py:/app/server.py:ro
       - ./index.html:/app/index.html:ro
+      - ./catalog.json:/app/catalog.json:ro
       - ./data:/data
     ports:
       # Host side only on localhost; the Cloudflare Tunnel makes it public.

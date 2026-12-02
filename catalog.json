@@ -1,0 +1,14 @@
+{
+  "_help": "Products you can track on every site at once. Each entry says where the product lives on each site; amounts are discovered live and matched by number. Leave out a site the product isn't on. See README 'Product catalog'.",
+  "fortnite-vbucks": {
+    "name": "Fortnite V-Bucks",
+    "unit": "V-Bucks",
+    "eldorado": { "gameId": "16", "seoAlias": "fortnite-vbucks" },
+    "g2g": { "seoTerm": "fn-top-up", "platforms": ["PC - Epic", "PlayStation", "Xbox", "Nintendo", "IOS", "Android"] },
+    "funpay": {
+      "lots": 928,
+      "filters": { "f-type2": "Официально (рекомендуется)", "f-obtaining": "С заходом на аккаунт" },
+      "filtersLabel": "Officially · By logging in"
+    }
+  }
+}

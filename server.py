@@ -5,13 +5,15 @@ Shared game-marketplace price tracker (Eldorado.gg + G2G) - self-hosted, zero de
 Whenever someone opens the site, listings whose newest snapshot is older than
 REFRESH_MINUTES are re-fetched from Eldorado in the background, so every visit
 adds data points (rate-limited, so 100 visitors != 100 requests to Eldorado).
-Optionally BACKGROUND_MINUTES>0 also collects with nobody visiting.
+Optionally BACKGROUND_MINUTES>0 also collects with nobody visiting, and anyone
+can force a full refresh from the page at most every REFRESH_COOLDOWN_MINUTES.
 
 Environment variables:
   PORT=8080  HOST=0.0.0.0  DB_PATH=./data/prices.db
   CURRENCY=HUF            currency Eldorado should quote prices in
   REFRESH_MINUTES=10      a visit refreshes listings older than this
   BACKGROUND_MINUTES=0    >0: also refresh on a timer without visitors
+  REFRESH_COOLDOWN_MINUTES=5   the page's Refresh button works at most this often (shared by everyone)
   ADMIN_TOKEN=            if set, required to add/rename/delete listings
   MAX_LISTINGS=50
   G2G_COUNTRY=HU          country G2G uses for availability
@@ -20,6 +22,7 @@ Environment variables:
 import csv
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -40,6 +43,7 @@ DB_PATH = os.environ.get("DB_PATH", str(HERE / "data" / "prices.db"))
 CURRENCY = os.environ.get("CURRENCY", "HUF").upper()
 REFRESH_MINUTES = float(os.environ.get("REFRESH_MINUTES", "10"))
 BACKGROUND_MINUTES = float(os.environ.get("BACKGROUND_MINUTES", "0"))
+REFRESH_COOLDOWN_MINUTES = float(os.environ.get("REFRESH_COOLDOWN_MINUTES", "5"))
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 MAX_LISTINGS = int(os.environ.get("MAX_LISTINGS", "50"))
 BASE = os.environ.get("ELDORADO_BASE", "https://www.eldorado.gg").rstrip("/")
@@ -372,6 +376,8 @@ def fetch_listing(row, trigger):
 # ---------------------------------------------------------------- refresh scheduling
 _refresh_lock = threading.Lock()
 _refreshing = threading.Event()
+_manual_lock = threading.Lock()
+_last_manual = 0.0
 
 
 def stale_listings(max_age_min):
@@ -382,6 +388,11 @@ def refresh_stale(trigger, max_age_min):
     """Refresh stale listings; only one refresh pass runs at a time, extra visitors just read."""
     if not _refresh_lock.acquire(blocking=False):
         return
+    run_refresh(trigger, max_age_min)
+
+
+def run_refresh(trigger, max_age_min):
+    """One refresh pass. The caller holds _refresh_lock; it is released here when the pass ends."""
     _refreshing.set()
     try:
         for i, row in enumerate(stale_listings(max_age_min)):
@@ -398,6 +409,25 @@ def kick_refresh(trigger="visit"):
         threading.Thread(target=refresh_stale, args=(trigger, REFRESH_MINUTES), daemon=True).start()
         return True
     return _refreshing.is_set()
+
+
+def manual_cooldown_left():
+    return max(0, math.ceil(_last_manual + REFRESH_COOLDOWN_MINUTES * 60 - time.time()))
+
+
+def manual_refresh():
+    """Refresh button: re-fetch every listing now. One cooldown shared by all visitors protects the marketplaces."""
+    global _last_manual
+    with _manual_lock:
+        left = manual_cooldown_left()
+        if left:
+            return 429, {"error": f"Refreshed recently, try again in {left // 60}:{left % 60:02d}", "refreshing": _refreshing.is_set(), "cooldown_left": left}
+        if not _refresh_lock.acquire(blocking=False):
+            return 409, {"error": "Already fetching fresh prices", "refreshing": True, "cooldown_left": 0}
+        _last_manual = time.time()
+        _refreshing.set()  # visible to pollers before the thread starts
+    threading.Thread(target=run_refresh, args=("manual", 0), daemon=True).start()
+    return 202, {"refreshing": True, "cooldown_left": manual_cooldown_left()}
 
 
 def background_loop():
@@ -462,8 +492,9 @@ class Handler(BaseHTTPRequestHandler):
             refreshing = kick_refresh() if qs.get("visit") else _refreshing.is_set()
             rows = q("SELECT * FROM listings ORDER BY created")
             return self.send(200, {
-                "listings": [listing_json(r) for r in rows], "refreshing": refreshing,
+                "listings": [listing_json(r) for r in rows], "refreshing": refreshing, "cooldown_left": manual_cooldown_left(),
                 "config": {"refresh_minutes": REFRESH_MINUTES, "background_minutes": BACKGROUND_MINUTES,
+                           "refresh_cooldown_minutes": REFRESH_COOLDOWN_MINUTES,
                            "needs_token": bool(ADMIN_TOKEN), "currency": CURRENCY, "max_listings": MAX_LISTINGS},
             })
         m = re.fullmatch(r"/api/listings/(\d+)/history", p)
@@ -486,6 +517,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/api/refresh":
+            return self.send(*manual_refresh())
         if self.path != "/api/listings":
             return self.send(404, {"error": "not found"})
         if not self.is_admin():

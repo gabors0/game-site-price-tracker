@@ -820,13 +820,42 @@ def manual_refresh():
 PAGE_SYNC_GAP = 120  # seconds: page views from the userscript refresh a listing at most this often
 
 
-def refresh_page(url):
-    """Userscript sync: the admin opened this Eldorado page in their browser. Refresh its listing if it's
+def g2g_canonical(u):
+    """Same page_url resolve_g2g stores, without network calls; None if it isn't a G2G product page."""
+    if not re.match(r"^/categories/[^/]+/offer/group/?$", u.path):
+        return None
+    sp = urllib.parse.parse_qs(u.query)
+    fa, region = (sp.get("fa") or [""])[0], (sp.get("region_id") or [""])[0]
+    if not fa:
+        return None
+    return f"{G2G_SITE}{u.path}?" + urllib.parse.urlencode({"fa": fa, **({"region_id": region} if region else {})})
+
+
+def funpay_canonical(u, filters):
+    """Same page_url resolve_funpay stores (page + chosen filters); None without a /lots/ page or filters."""
+    try:
+        page = funpay_page_url(u)
+    except ValueError:
+        return None
+    clean = {str(k): str(v) for k, v in (filters or {}).items() if v not in (None, "")}
+    if not any(k.startswith("f-") for k in clean):
+        return None
+    return page + "#" + urllib.parse.urlencode(sorted(clean.items()))
+
+
+def refresh_page(url, filters=None):
+    """Userscript sync: the admin opened this listing page in their browser. Refresh its listing if it's
     tracked; the server fetches the prices itself, so the data matches every other snapshot."""
     u = urllib.parse.urlparse(url.strip())
-    if not re.search(r"(^|\.)eldorado\.gg$", (u.netloc or "").lower()):
-        return 400, {"error": "Not an eldorado.gg link"}
-    canonical = eldorado_canonical(u)
+    host = (u.netloc or "").lower()
+    if re.search(r"(^|\.)eldorado\.gg$", host):
+        canonical = eldorado_canonical(u)
+    elif re.search(r"(^|\.)g2g\.com$", host):
+        canonical = g2g_canonical(u)
+    elif re.search(r"(^|\.)funpay\.com$", host):
+        canonical = funpay_canonical(u, filters)
+    else:
+        return 400, {"error": "Not an Eldorado, G2G or FunPay link"}
     row = canonical and q("SELECT * FROM listings WHERE page_url=?", (canonical,), one=True)
     if not row:
         return 200, {"tracked": False, "trackable": canonical is not None}
@@ -950,7 +979,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.is_admin():
                 return self.send(401, {"error": "Wrong or missing admin token"})
             try:
-                return self.send(*refresh_page(str(self.body_json().get("url", ""))))
+                body = self.body_json()
+                return self.send(*refresh_page(str(body.get("url", "")), body.get("filters")))
             except ValueError as e:
                 return self.send(400, {"error": str(e)})
         if self.path not in ("/api/listings", "/api/funpay/filters"):

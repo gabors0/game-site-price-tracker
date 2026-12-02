@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         Eldorado.gg Price Tracker
 // @namespace    https://github.com/local/eldorado-price-tracker
-// @version      1.2.0
-// @description  Records offer prices you see on Eldorado.gg and graphs how they fluctuate. Optional auto-polling of watched listings while an Eldorado tab is open, and optional sync with your own price-tracker server.
+// @version      2.0.0
+// @description  Records offer prices you see on Eldorado.gg, G2G and FunPay and graphs how they fluctuate. Optional auto-polling of starred listings while one of those sites is open, and optional sync with your own price-tracker server.
 // @match        https://www.eldorado.gg/*
 // @match        https://eldorado.gg/*
+// @match        https://www.g2g.com/*
+// @match        https://funpay.com/*
 // @run-at       document-start
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -18,13 +20,19 @@
 // ==/UserScript==
 
 /*
- * HOW IT WORKS
- * - Eldorado has no public price API. Its pages load offers from internal JSON
- *   endpoints (e.g. /api/predefinedOffers/augmentedGame/offers?gameId=70&category=Currency...).
- * - This script listens to those responses (fetch + XHR + Angular's server-rendered state)
- *   and stores a snapshot per listing: cheapest price, avg of cheapest 5, median, offer count.
- * - Each distinct API query (minus paging) = one "series". Star a series to have it
- *   re-fetched every N minutes while any Eldorado tab is open (tabs coordinate, so no double polling).
+ * HOW IT WORKS (the name says Eldorado for historical reasons: renaming a userscript makes your
+ * manager install it as a new script and lose the recorded data)
+ * - Eldorado: its pages load offers from internal JSON endpoints
+ *   (/api/predefinedOffers/augmentedGame/...); the script listens to those responses.
+ * - G2G: product pages (/categories/<x>/offer/group?fa=...) load offers from
+ *   sls.g2g.com/v3/offer/search; the script listens and also asks for the cheapest-first list.
+ * - FunPay: a category page (/lots/<id>/) holds every offer in its HTML and filters them in the
+ *   browser. The script reads the filters you picked in FunPay's own dropdowns and records the
+ *   matching offers (again whenever you change a filter). Pick at least one filter: the whole
+ *   category mixes every amount, so its "cheapest" would mean nothing.
+ * - Every snapshot stores: cheapest price, avg of cheapest 5, median, offer count.
+ * - Each distinct listing = one "series". Star a series to have it re-fetched every N minutes
+ *   while a tab of any of these sites is open (tabs coordinate, so no double polling).
  * - Data lives in your userscript manager's storage. Export/import JSON or CSV from the panel.
  * - Optional, off by default: Server sync points the script at a price-tracker server you run
  *   (server.py in this repo) with its ADMIN_TOKEN. Opening a listing page your server tracks then
@@ -40,6 +48,9 @@
   'use strict';
 
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const SITE = /(^|\.)g2g\.com$/i.test(location.hostname) ? 'g2g' : /(^|\.)funpay\.com$/i.test(location.hostname) ? 'funpay' : 'eldorado';
+  const SITE_NAME = { eldorado: 'Eldorado', g2g: 'G2G', funpay: 'FunPay' };
+  const siteOfUrl = (url) => { try { const h = new URL(url, location.href).hostname; return /g2g\.com$/i.test(h) ? 'g2g' : /funpay\.com$/i.test(h) ? 'funpay' : /eldorado\.gg$/i.test(h) ? 'eldorado' : null; } catch { return null; } };
   const LOG = (...a) => console.debug('[EPT]', ...a);
 
   // ---------- settings ----------
@@ -72,9 +83,15 @@
     'usenewtopupscores', 'usenewcurrencyscores']);
   // Top-up pages split one listing across /topOffer + /remainingOffers; treat them as one series
   const SPLIT_ENDPOINT = /\/(topOffer|remainingOffers|offers)$/i;
+  // G2G: which listing = seo_term + filter_attr + region_id (+ currency, so prices don't mix)
+  const G2G_KEEP = new Set(['seo_term', 'filter_attr', 'region_id', 'currency']);
   function normaliseApiUrl(raw, keepEndpoint) {
     let u;
     try { u = new URL(raw, location.origin); } catch { return null; }
+    if (/(^|\.)g2g\.com$/i.test(u.hostname)) {
+      const params = [...u.searchParams.entries()].filter(([k]) => G2G_KEEP.has(k)).sort((a, b) => a[0].localeCompare(b[0]));
+      return u.origin + u.pathname + '?' + new URLSearchParams(params);
+    }
     if (!/eldorado\.gg$/i.test(u.hostname)) return null;
     const params = [...u.searchParams.entries()]
       .filter(([k]) => !IGNORED_PARAMS.has(k.toLowerCase()))
@@ -91,6 +108,7 @@
     const u = new URL(raw, location.origin);
     for (const k of [...u.searchParams.keys()]) if (/^page(index)?$/i.test(k)) u.searchParams.set(k, '1');
     if (/\/remainingOffers$/i.test(u.pathname)) u.searchParams.set('pageSize', String(WIDE_PAGE));
+    if (/g2g\.com$/i.test(u.hostname)) { u.searchParams.set('sort', 'lowest_price'); u.searchParams.set('page_size', '20'); u.searchParams.delete('page'); }
     return u.href;
   }
   function pageIndexOf(raw) {
@@ -100,7 +118,9 @@
     } catch {}
     return 1;
   }
-  const looksLikeOffersUrl = (url) => /\/api\//i.test(url) && /offers/i.test(url);
+  // Eldorado: /api/...offers... ; G2G: the product page's search (group=0 with a filter), not category grids
+  const isG2GSearch = (url) => /sls\.g2g\.com\/v3\/offer\/search\?/i.test(url) && /[?&]filter_attr=/.test(url) && !/[?&]group=1/.test(url);
+  const looksLikeOffersUrl = (url) => isG2GSearch(url) || (SITE === 'eldorado' && /\/api\//i.test(url) && /offers/i.test(url));
 
   // ---------- offer extraction (defensive: shapes differ per category) ----------
   function money(v) {
@@ -132,6 +152,8 @@
     } catch { return ''; }
   }
   function unitLabel(unit) {
+    const g = /^\s*([KMB])\s+\S/.exec(unit || ''); // G2G: "K Gold" = price per 1,000
+    if (g) return 'per 1' + g[1];
     const m = /^Unit(\d+)$/i.exec(unit || '');
     if (!m || m[1] === '1') return '';
     const n = Number(m[1]);
@@ -171,6 +193,16 @@
     return [...found.values()].filter((o) => Number.isFinite(o.price) && o.price > 0);
   }
 
+  function extractG2G(json) {
+    return (((json || {}).payload || {}).results || []).filter((r) => r.converted_unit_price > 0).map((r) => ({
+      id: r.offer_id || r.seller_id + ':' + r.converted_unit_price,
+      price: r.converted_unit_price, currency: r.display_currency || null,
+      usd: r.unit_price_in_usd > 0 ? r.unit_price_in_usd : null,
+      qty: typeof r.available_qty === 'number' ? r.available_qty : null,
+      seller: r.username || null, variant: r.title ? [r.title] : [], unit: r.unit_name || null,
+    }));
+  }
+
   function computeStats(offers, topN) {
     const byPrice = [...offers].sort((a, b) => a.price - b.price);
     const prices = byPrice.map((o) => o.price);
@@ -198,7 +230,12 @@
 
   // Base name from the page heading. NOT document.title: Eldorado doesn't update it when you
   // switch variants (the 2400 V-Bucks page keeps saying "4500 V-Bucks" in the tab title).
-  function guessLabel() {
+  function guessLabel(site, rawUrl) {
+    if (site === 'g2g') { // "fn-top-up" -> "Fn Top Up"; the product itself comes from the offers' title
+      const seo = (/[?&]seo_term=([^&]+)/.exec(rawUrl || '') || [])[1] || (/\/categories\/([^/]+)/.exec(location.pathname) || [])[1] || 'G2G';
+      return decodeURIComponent(seo).replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+    if (site === 'funpay') return (document.title.split(/\s+-\s+|\s+\/\s+/)[0] || 'FunPay').trim();
     const h1 = document.querySelector('h1');
     let t = (h1 && h1.textContent.trim()) || document.title.replace(/\s*[|-].*$/, '').trim() || location.pathname;
     return t.replace(/^buy\s+/i, '').replace(/\s+(cheap|for sale)$/i, '').trim();
@@ -221,18 +258,20 @@
     try { if (skipUrls.has(new URL(rawUrl, location.origin).href)) return; } catch {}
     const key = normaliseApiUrl(rawUrl);
     if (!key) return;
-    const offers = extractOffers(json);
+    const site = siteOfUrl(rawUrl) || SITE;
+    const offers = site === 'g2g' ? extractG2G(json) : extractOffers(json);
     captureLog.unshift({ t: Date.now(), url: normaliseApiUrl(rawUrl, true), n: offers.length, source });
     captureLog.length = Math.min(captureLog.length, 30);
     if (offers.length === 0) return;
 
     let p = pending.get(key);
-    if (!p) { p = { offers: new Map(), endpoints: {}, source, rawUrl }; pending.set(key, p); }
+    if (!p) { p = { offers: new Map(), endpoints: {}, source, rawUrl, site }; pending.set(key, p); }
     offers.forEach((o) => p.offers.set(o.id, o));
     p.endpoints[normaliseApiUrl(rawUrl, true)] = pollUrlOf(rawUrl);
     if (source === 'poll') p.source = 'poll';
     const wide = pollUrlOf(rawUrl);
-    if (/\/remainingOffers\?/i.test(wide) && wide !== new URL(rawUrl, location.origin).href && !p.widened) {
+    // Eldorado top-ups show ~6 offers ranked by score, G2G sorts by "recommended": also fetch the cheapest-first list
+    if ((/\/remainingOffers\?/i.test(wide) || site === 'g2g') && wide !== new URL(rawUrl, location.origin).href && !p.widened) {
       p.widened = true;
       getJson(wide).then((j) => record(wide, j, source)).catch(() => {});
     }
@@ -240,6 +279,7 @@
     p.timer = setTimeout(() => { pending.delete(key); commit(key, p); }, 1500);
   }
 
+  const pageUrlNow = () => location.origin + location.pathname + location.search;
   function commit(key, p) {
     const offers = [...p.offers.values()];
     const id = hash(key);
@@ -248,8 +288,8 @@
     let meta = idx[id];
     if (!meta) {
       meta = idx[id] = {
-        id, apiUrl: key, label: guessLabel(), pagePath: location.pathname + location.search,
-        created: Date.now(), watched: false, alertBelow: null, currency: null, last: null,
+        id, apiUrl: key, site: p.site || SITE, label: guessLabel(p.site || SITE, p.rawUrl), pagePath: location.pathname + location.search,
+        pageUrl: pageUrlNow(), created: Date.now(), watched: false, alertBelow: null, currency: null, last: null,
       };
     } else if (!isPoll && meta.last && Date.now() - meta.last < settings.passiveMinGapSec * 1000) {
       meta.endpoints = Object.assign({}, meta.endpoints, p.endpoints); // still learn endpoints
@@ -258,11 +298,13 @@
     }
     const stats = computeStats(offers, settings.statsTopN);
     meta.currency = offers[0].currency || meta.currency;
-    meta.variant = commonVariant(offers) || variantFromUrl(p.rawUrl) || meta.variant || '';
+    meta.variant = p.variant || commonVariant(offers) || (p.site === 'g2g' ? '' : variantFromUrl(p.rawUrl)) || meta.variant || '';
+    if (p.fpFilters) meta.fpFilters = p.fpFilters;
     meta.unit = unitLabel(offers[0].unit) || meta.unit || '';
     meta.endpoints = Object.assign({}, meta.endpoints, p.endpoints);
     if (!isPoll) {
       meta.pagePath = location.pathname + location.search;
+      meta.pageUrl = pageUrlNow();
       const pm = GM_getValue('pageMap', {}); // remember page -> API for hard reloads
       pm[pageKey()] = meta.endpoints;
       GM_setValue('pageMap', pm);
@@ -281,11 +323,14 @@
         title: 'Eldorado price alert',
         text: `${displayName(meta)}: ${fmt(stats.min)} ${meta.currency || ''} (≤ ${meta.alertBelow})`,
         timeout: 15000,
-        onclick: () => window.open(location.origin + meta.pagePath, '_blank'),
+        onclick: () => window.open(pageUrlOf(meta), '_blank'),
       });
     }
     listeners.forEach((fn) => { try { fn(id); } catch (e) { console.error(e); } });
   }
+
+  // Old (Eldorado-only) series stored just the path
+  const pageUrlOf = (m) => m.pageUrl || 'https://www.eldorado.gg' + (m.pagePath || '/');
 
   // ---------- network hooks (installed at document-start) ----------
   try {
@@ -331,11 +376,21 @@
   const _unshift = captureLog.unshift.bind(captureLog);
   captureLog.unshift = (e) => { if (e.n > 0) lastCaptureAt = Date.now(); return _unshift(e); };
 
-  async function getJson(url) {
-    const res = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return res.json();
+  // Same-site requests go through the page's own fetch; other sites (polling a G2G listing from an
+  // Eldorado tab, or G2G's API host from www.g2g.com) through the userscript manager.
+  function getText(url, accept) {
+    const abs = new URL(url, location.href);
+    if (abs.origin === location.origin) {
+      return fetch(abs.href, { credentials: 'include', headers: { Accept: accept } })
+        .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); });
+    }
+    return new Promise((resolve, reject) => GM_xmlhttpRequest({
+      method: 'GET', url: abs.href, headers: { Accept: accept }, timeout: 60000,
+      onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r.responseText) : reject(new Error('HTTP ' + r.status))),
+      onerror: () => reject(new Error('network error')), ontimeout: () => reject(new Error('timeout')),
+    }));
   }
+  const getJson = (url) => getText(url, 'application/json').then((t) => JSON.parse(t));
 
   async function guessEndpoints() {
     const api = location.origin + '/api/predefinedOffers/augmentedGame/';
@@ -368,6 +423,8 @@
   }
 
   async function captureCurrentPage() {
+    if (SITE === 'funpay') return scheduleFunpay(1500);
+    if (SITE !== 'eldorado') return; // G2G loads its offers client-side, the hooks catch them
     const navAt = Date.now();
     await sleep(3000);
     if (lastCaptureAt >= navAt - 2000) return; // the page's own requests already got it
@@ -376,6 +433,85 @@
       const urls = learned ? Object.values(learned) : await guessEndpoints();
       for (const u of urls) record(u, await getJson(u), 'load');
     } catch (e) { LOG('page capture failed', e); }
+  }
+
+  // ---------- FunPay ----------
+  // A /lots/<id>/ page holds every offer of the category as <a class="tc-item" data-server data-f-...>
+  // rows, price in .tc-price[data-s]. FunPay's filters only hide rows, so we read the filter values
+  // from its form and apply them ourselves (same rules as the server).
+  const isFunpayLots = () => SITE === 'funpay' && /^\/(?:[a-z]{2}\/)?lots\/\d+\/?$/.test(location.pathname);
+  const funpayPage = (path) => 'https://funpay.com/en/lots/' + (/lots\/(\d+)/.exec(path) || [])[1] + '/';
+
+  function funpayChosen() {
+    const chosen = {}, labels = [];
+    document.querySelectorAll('select[name="server"], .lot-field select.lot-field-input, .lot-field input.lot-field-input[name="f-quantity"]').forEach((el) => {
+      if (!el.name || !el.value || el.closest('.lot-field.hidden')) return;
+      chosen[el.name] = el.value;
+      if (el.tagName === 'SELECT') labels.push(el.selectedOptions[0] ? el.selectedOptions[0].textContent.trim() : el.value);
+      else labels.push(el.value);
+    });
+    return { chosen, labels };
+  }
+
+  function funpayRows(doc) {
+    return [...doc.querySelectorAll('a.tc-item')].map((a) => {
+      const pe = a.querySelector('.tc-price');
+      if (!pe || !pe.dataset.s) return null;
+      const unitText = (pe.querySelector('.unit') || pe).textContent;
+      const currency = /€/.test(unitText) ? 'EUR' : /\$/.test(unitText) ? 'USD' : /₽/.test(unitText) ? 'RUB' : null;
+      const sel = a.querySelector('.media-user-name');
+      return { attrs: Object.fromEntries([...a.attributes].map((x) => [x.name, x.value])), price: parseFloat(pe.dataset.s), currency,
+        seller: sel ? sel.textContent.trim() : null, id: a.getAttribute('href') || Math.random().toString(36) };
+    }).filter((r) => r && r.price > 0);
+  }
+
+  function funpayMatch(row, chosen) {
+    for (const [key, want] of Object.entries(chosen)) {
+      if (!want) continue;
+      const have = row.attrs['data-' + key];
+      if (key === 'f-quantity') { // "different amount" offers keep the real number in f-quantity2
+        if ((have != null && have.toLowerCase() === String(want).toLowerCase()) || row.attrs['data-f-quantity2'] === String(want)) continue;
+        return false;
+      }
+      if (have == null || have.toLowerCase() !== String(want).toLowerCase()) return false;
+    }
+    return true;
+  }
+
+  const funpayKey = (page, chosen) => page + '#' + new URLSearchParams(Object.entries(chosen).filter(([, v]) => v).sort((a, b) => a[0].localeCompare(b[0])));
+
+  function recordFunpay(page, chosen, variant, doc, source) {
+    if (!Object.keys(chosen).some((k) => k.startsWith('f-'))) {
+      captureLog.unshift({ t: Date.now(), url: page + ' (pick a FunPay filter to record)', n: 0, source });
+      return;
+    }
+    const rows = funpayRows(doc).filter((r) => funpayMatch(r, chosen));
+    const key = funpayKey(page, chosen);
+    captureLog.unshift({ t: Date.now(), url: key, n: rows.length, source });
+    if (!rows.length) return;
+    const offers = rows.map((r) => ({ id: r.id, price: r.price, currency: r.currency, usd: null, qty: null, seller: r.seller, variant: [], unit: null }));
+    commit(key, { offers: new Map(offers.map((o) => [o.id, o])), endpoints: { [page]: page }, source, rawUrl: key, site: 'funpay', variant, fpFilters: chosen });
+  }
+
+  let fpTimer = null;
+  function scheduleFunpay(delay) {
+    if (!isFunpayLots()) return;
+    clearTimeout(fpTimer);
+    fpTimer = setTimeout(() => {
+      const { chosen, labels } = funpayChosen();
+      recordFunpay(funpayPage(location.pathname), chosen, labels.join(' · '), document, 'page');
+      syncPage(true);
+    }, delay);
+  }
+  if (SITE === 'funpay') { // re-record when a FunPay filter changes (selects fire change, the amount buttons are clicks)
+    document.addEventListener('change', (e) => { if (e.target.closest && e.target.closest('.showcase-filters, .lot-field, form')) scheduleFunpay(800); }, true);
+    document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.lot-field-radio-box')) scheduleFunpay(800); }, true);
+  }
+
+  async function pollFunpay(m) {
+    const page = Object.values(m.endpoints || {})[0] || funpayPage(new URL(pageUrlOf(m)).pathname);
+    const doc = new DOMParser().parseFromString(await getText(page, 'text/html'), 'text/html');
+    recordFunpay(page, m.fpFilters || {}, m.variant, doc, 'poll');
   }
 
   // ---------- optional sync with your own price-tracker server ----------
@@ -399,22 +535,34 @@
     }));
   }
 
+  // Pages the server can track: Eldorado currency/top-up, G2G product, FunPay category (+ the chosen filters)
+  function syncTarget() {
+    if (SITE === 'eldorado' && /\/(g|t)\/\d+/.test(location.pathname)) return { url: location.href };
+    if (SITE === 'g2g' && /^\/categories\/[^/]+\/offer\/group\/?$/.test(location.pathname) && /[?&]fa=/.test(location.search)) return { url: location.href };
+    if (isFunpayLots()) {
+      const { chosen } = funpayChosen();
+      if (Object.keys(chosen).some((k) => k.startsWith('f-'))) return { url: location.href, filters: chosen };
+    }
+    return null;
+  }
+
   async function syncPage(force) {
-    if (!getServer().url || !/\/(g|t)\/\d+/.test(location.pathname)) { serverState = null; return paintServer(); }
-    const page = pageKey();
+    const target = syncTarget();
+    if (!getServer().url || !target) { serverState = null; return paintServer(); }
+    const page = pageKey() + JSON.stringify(target.filters || {});
     if (!force && lastSync.page === page && Date.now() - lastSync.t < 60000) return;
     lastSync = { page, t: Date.now() };
     serverState = { busy: true }; paintServer();
     let res;
-    try { res = await serverCall('/api/refresh-page', { url: location.href }); } catch (e) { res = { error: e.message }; }
-    if (pageKey() !== page) return; // navigated on meanwhile; that page's own sync paints
+    try { res = await serverCall('/api/refresh-page', target); } catch (e) { res = { error: e.message }; }
+    if (pageKey() + JSON.stringify((syncTarget() || {}).filters || {}) !== page) return; // navigated on meanwhile; that page's own sync paints
     serverState = res;
     paintServer();
   }
 
   async function trackOnServer() {
     serverState = { busy: true }; paintServer();
-    try { await serverCall('/api/listings', { url: location.href }); } catch (e) { serverState = { error: e.message }; return paintServer(); }
+    try { await serverCall('/api/listings', syncTarget() || { url: location.href }); } catch (e) { serverState = { error: e.message }; return paintServer(); }
     syncPage(true);
   }
 
@@ -438,7 +586,7 @@
   function editServer() {
     const s = getServer();
     const url = prompt('Your own price-tracker server, e.g. https://prices.example.com (empty = sync off).\n' +
-      'Only use a server you run: it is told which Eldorado listing pages you open.', s.url);
+      'Only use a server you run: it is told which Eldorado, G2G and FunPay listing pages you open.', s.url);
     if (url === null) return;
     const clean = url.trim().replace(/\/+$/, '');
     if (clean && !/^https?:\/\/[^/?#\s]+$/i.test(clean)) return alert('Enter just the address, like https://prices.example.com');
@@ -461,6 +609,11 @@
     GM_setValue('lastPollAt', now); // claim the slot so other tabs skip
     const watched = Object.values(getIndex()).filter((m) => m.watched);
     for (const m of watched) {
+      if (m.site === 'funpay') {
+        try { await pollFunpay(m); } catch (e) { LOG('poll failed', displayName(m), e); }
+        await sleep(1500 + Math.random() * 1500);
+        continue;
+      }
       const urls = m.endpoints ? Object.values(m.endpoints) : [m.apiUrl];
       for (const u of urls) {
         try { record(u, await getJson(u), 'poll'); } catch (e) { LOG('poll failed', displayName(m), e); }
@@ -527,11 +680,14 @@
     .bar { display: flex; gap: 6px; padding: 6px 14px 10px; flex-wrap: wrap; align-items: center; }
     .legend { display: flex; gap: 12px; color: #8b91a1; font-size: 12px; margin-left: auto; }
     .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; background: var(--c); }
+    .badge { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px; margin-right: 5px; vertical-align: 1px; }
+    .badge.eldorado { background: #3b2f0a; color: #fbbf24; } .badge.g2g { background: #3a1414; color: #f87171; } .badge.funpay { background: #0f2d3a; color: #38bdf8; }
     .empty { color: #8b91a1; padding: 24px; line-height: 1.5; }
     .empty code { background: #1f2330; padding: 1px 5px; border-radius: 4px; }
     .log { font-family: ui-monospace, monospace; font-size: 11px; color: #8b91a1; padding: 0 14px 10px; max-height: 120px; overflow: auto; white-space: pre; }
   `;
   const COLORS = { min: '#60a5fa', avgTop: '#f59e0b', med: '#a78bfa' };
+  const badge = (site) => `<span class="badge ${site || 'eldorado'}">${SITE_NAME[site || 'eldorado']}</span>`;
 
   let host, root, selected = null, range = 7 * 864e5, field = 'native';
 
@@ -542,7 +698,7 @@
     root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `
       <style>${CSS}</style>
-      <button class="fab" title="Eldorado price tracker">📈<span class="dot"></span></button>
+      <button class="fab" title="Price tracker (Eldorado · G2G · FunPay)">📈<span class="dot"></span></button>
       <div class="panel">
         <div class="side">
           <h2>Tracked listings</h2>
@@ -599,15 +755,15 @@
       const ch = changePct(pts);
       const chs = ch == null ? '' : `<span class="${ch > 0 ? 'up' : ch < 0 ? 'down' : ''}">${ch > 0 ? '+' : ''}${ch.toFixed(1)}% 24h</span>`;
       return `<div class="item ${m.id === selected ? 'sel' : ''}" data-id="${m.id}">
-        <div class="lbl">${m.watched ? '★ ' : ''}${esc(displayName(m))}</div>
+        <div class="lbl">${m.watched ? '★ ' : ''}${badge(m.site)}${esc(displayName(m))}</div>
         <div class="sub"><span>${last ? fmt(last.min) + ' ' + esc(m.currency || '') : '–'}</span>${chs}<span>${pts.length} pts</span></div>
       </div>`;
-    }).join('') || '<div class="empty">Nothing yet. Open any Eldorado listing page (e.g. a currency or item page) and it will appear here.</div>';
+    }).join('') || '<div class="empty">Nothing yet. Open an Eldorado listing, a G2G product page, or a FunPay category with a filter picked, and it will appear here.</div>';
     root.querySelectorAll('.item').forEach((el) => { el.onclick = () => { selected = el.dataset.id; render(); }; });
 
     const main = root.querySelector('.main');
     if (selected === '__debug') return renderDebug(main);
-    if (!selected) { main.innerHTML = `<div class="empty">Browse Eldorado normally. Every listing page you open gets a price snapshot (at most one per ${settings.passiveMinGapSec}s per listing).<br><br>Star a listing to have it re-checked every <b>${settings.pollMinutes} min</b> while any Eldorado tab stays open.</div>`; return; }
+    if (!selected) { main.innerHTML = `<div class="empty">Browse Eldorado, G2G or FunPay normally. Every listing page you open gets a price snapshot (at most one per ${settings.passiveMinGapSec}s per listing). On FunPay, pick at least one filter (e.g. the amount): the snapshot covers the offers matching your filters.<br><br>Star a listing to have it re-checked every <b>${settings.pollMinutes} min</b> while a tab of any of these sites stays open.</div>`; return; }
     renderSeries(main, idx[selected]);
   }
 
@@ -622,7 +778,7 @@
 
     main.innerHTML = `
       <div class="head">
-        <div class="title" title="${esc(m.apiUrl)}">${esc(displayName(m))}</div>
+        <div class="title" title="${esc(m.apiUrl)}">${badge(m.site)}${esc(displayName(m))}</div>
         <button class="b ${m.watched ? 'on' : ''}" data-a="watch">${m.watched ? '★ Watching' : '☆ Watch'}</button>
         <button class="b" data-a="alert">${m.alertBelow != null ? 'Alert ≤ ' + fmt(m.alertBelow) : 'Set alert'}</button>
         <button class="b" data-a="open">Open page</button>
@@ -661,7 +817,7 @@
         if (mm.alertBelow != null && !Number.isFinite(mm.alertBelow)) return alert('Not a number');
         setIndex(idx);
       }
-      if (a === 'open') window.open(location.origin + mm.pagePath, '_blank');
+      if (a === 'open') window.open(pageUrlOf(mm), '_blank');
       if (a === 'rename') { const v = prompt('Name (empty = automatic)', displayName(mm)); if (v !== null) { mm.customLabel = v.trim() || null; setIndex(idx); } }
       if (a === 'csv') exportCsv(mm);
       if (a === 'del') { if (!confirm(`Delete "${displayName(mm)}" and its ${getPoints(m.id).length} points?`)) return; delete idx[m.id]; setIndex(idx); GM_deleteValue('pts:' + m.id); selected = null; }
@@ -741,8 +897,8 @@
   }
 
   function renderDebug(main) {
-    main.innerHTML = `<div class="head"><div class="title">Debug: recent offer API captures</div></div>
-      <div class="empty" style="padding:6px 14px">If listings never show up, Eldorado probably changed its API paths. Captures with <code>n=0</code> mean the URL matched but no prices were found in the JSON.<br>Poll interval: ${settings.pollMinutes} min · last poll: ${GM_getValue('lastPollAt', 0) ? fmtTime(GM_getValue('lastPollAt', 0)) : 'never'}</div>
+    main.innerHTML = `<div class="head"><div class="title">Debug: recent captures in this tab (${SITE_NAME[SITE]})</div></div>
+      <div class="empty" style="padding:6px 14px">If listings never show up, the site probably changed its API paths or page layout. Captures with <code>n=0</code> mean the URL matched but no prices were found in the JSON.<br>Poll interval: ${settings.pollMinutes} min · last poll: ${GM_getValue('lastPollAt', 0) ? fmtTime(GM_getValue('lastPollAt', 0)) : 'never'}</div>
       <div class="log">${captureLog.map((c) => `${new Date(c.t).toLocaleTimeString()}  ${c.source.padEnd(5)} n=${String(c.n).padEnd(4)} ${esc(c.url)}`).join('\n') || '(nothing captured in this tab yet; reload a listing page)'}</div>`;
   }
 
@@ -750,13 +906,13 @@
     const rows = [['time_iso', 'cheapest', 'avg_top' + settings.statsTopN, 'median_page1', 'max_page1', 'cheapest_usd', 'offers_page1', 'total_qty_page1', 'cheapest_seller']];
     for (const p of getPoints(m.id)) rows.push([new Date(p.t).toISOString(), p.min, p.avgTop, p.med, p.max, p.minUsd ?? '', p.count, p.qty ?? '', p.cheapestSeller ?? '']);
     const csv = rows.map((r) => r.map((v) => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(',')).join('\n');
-    download(`eldorado-${displayName(m).replace(/[^\w-]+/g, '_').slice(0, 40)}.csv`, csv, 'text/csv');
+    download(`${m.site || 'eldorado'}-${displayName(m).replace(/[^\w-]+/g, '_').slice(0, 40)}.csv`, csv, 'text/csv');
   }
 
   function exportJson() {
     const idx = getIndex();
     const out = { version: 1, exported: new Date().toISOString(), settings, series: Object.values(idx).map((m) => ({ meta: m, points: getPoints(m.id) })) };
-    download(`eldorado-prices-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(out), 'application/json');
+    download(`game-prices-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(out), 'application/json');
   }
 
   function importJson() {
@@ -783,7 +939,7 @@
   }
 
   function editSettings() {
-    const v = prompt('Auto-poll interval for starred listings, in minutes (min 10). Polls use your Eldorado login, so keep this gentle:', settings.pollMinutes);
+    const v = prompt('Auto-poll interval for starred listings, in minutes (min 10). Polls use your logins on these sites, so keep this gentle:', settings.pollMinutes);
     if (v === null) return;
     const n = Number(v);
     if (!Number.isFinite(n) || n < 10) return alert('Use a number ≥ 10');
@@ -834,8 +990,17 @@
     GM_setValue('schema', 2);
   }
 
+  // v2.0: series know their site and full page URL (older ones are all Eldorado)
+  function migrateSites() {
+    if (GM_getValue('schema', 1) >= 3) return;
+    const idx = getIndex();
+    for (const m of Object.values(idx)) { m.site = m.site || 'eldorado'; m.pageUrl = m.pageUrl || 'https://www.eldorado.gg' + (m.pagePath || '/'); }
+    setIndex(idx);
+    GM_setValue('schema', 3);
+  }
+
   // ---------- boot ----------
-  try { migrate(); } catch (e) { console.error('[EPT] migrate failed', e); }
+  try { migrate(); migrateSites(); } catch (e) { console.error('[EPT] migrate failed', e); }
   function onReady() {
     buildUI();
     captureCurrentPage();
@@ -851,5 +1016,5 @@
   else onReady();
 
   // exposed for testing
-  W.__EPT = { extractOffers, computeStats, normaliseApiUrl, record };
+  W.__EPT = { extractOffers, extractG2G, computeStats, normaliseApiUrl, record, funpayChosen, funpayRows, funpayMatch, scheduleFunpay };
 })();

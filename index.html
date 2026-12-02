@@ -98,8 +98,8 @@
   .over .glyph, .axis .glyph { position:absolute; top:50%; transform:translate(-50%,-50%); stroke:var(--ground); stroke-width:2px; paint-order:stroke; }
   .row:hover .over .glyph { stroke:var(--hover); } .row.sel .over .glyph { stroke:var(--surface); }
 
-  /* detail sheet */
-  #detail { min-width:0; overflow:auto; background:var(--surface); border-radius:10px 0 0 0; padding:18px 28px 18px; display:flex; flex-direction:column; gap:16px; }
+  /* detail sheet: square corner on the left, because the selected row runs into it and can sit at the very top */
+  #detail { min-width:0; overflow:auto; background:var(--surface); padding:18px 28px 18px; display:flex; flex-direction:column; gap:16px; }
   #detail > * { flex:none; }
   #detail[aria-busy=true] { opacity:.6; }
   #detail:focus { outline:none; }
@@ -665,11 +665,11 @@ function niceTicks(lo, hi, n) {
   const out = []; for (let i = Math.ceil(lo / step - 1e-9); i * step <= hi + step * 1e-9; i++) out.push(+(i * step).toPrecision(12));
   return out;
 }
-// Ticks on whole local hours or midnights
+// Ticks on round local minutes, hours or midnights
 function timeTicks(t0, t1, n) {
-  const span = t1 - t0, H = 3600, D = 86400, step = [H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 4 * D, 7 * D, 14 * D, 30 * D, 60 * D, 90 * D, 180 * D, 365 * D].find((s) => span / s <= n) || 730 * D;
+  const span = t1 - t0, M = 60, H = 3600, D = 86400, step = [M, 2 * M, 5 * M, 10 * M, 15 * M, 30 * M, H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 4 * D, 7 * D, 14 * D, 30 * D, 60 * D, 90 * D, 180 * D, 365 * D].find((s) => span / s <= n) || 730 * D;
   const d = new Date(t0 * 1000), out = []; d.setHours(0, 0, 0, 0);
-  while (d / 1000 <= t1) { if (d / 1000 >= t0) out.push(d / 1000); if (step < D) d.setHours(d.getHours() + step / H); else d.setDate(d.getDate() + step / D); }
+  while (d / 1000 <= t1) { if (d / 1000 >= t0) out.push(d / 1000); if (step < H) d.setMinutes(d.getMinutes() + step / M); else if (step < D) d.setHours(d.getHours() + step / H); else d.setDate(d.getDate() + step / D); }
   return { ticks: out, days: step >= D };
 }
 const measure = document.createElement('canvas').getContext('2d');

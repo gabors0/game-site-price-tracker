@@ -56,7 +56,8 @@
   select { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:7px 9px; font:inherit; }
   .grp { padding:10px 16px; border-bottom:1px solid var(--line2); cursor:pointer; background:#13161e; }
   .grp:hover { background:#1a1d26; } .grp.sel { background:#1f2430; box-shadow:inset 3px 0 var(--accent); }
-  .grp .n { font-weight:600; } .grp .s { color:var(--muted); font-size:12px; }
+  .grp .n { font-weight:600; } .fold { display:inline-block; width:14px; color:var(--muted); cursor:pointer; }
+  .card.nested { padding-left:32px; background:#12151c; } .card.nested:hover { background:#1a1d26; } .grp .s { color:var(--muted); font-size:12px; }
   .sect { padding:8px 16px 4px; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
   table.cmp { border-collapse:collapse; font-size:13px; }
   table.cmp td, table.cmp th { padding:5px 14px 5px 0; text-align:left; font-variant-numeric:tabular-nums; }
@@ -100,7 +101,7 @@ const SITE = { eldorado: 'Eldorado', g2g: 'G2G', funpay: 'FunPay' };
 const badge = (site) => `<span class="badge ${esc(site)}">${esc(SITE[site] || site)}</span>`;
 const PALETTE = ['#60a5fa', '#f87171', '#4ade80', '#f59e0b', '#a78bfa', '#2dd4bf', '#f472b6'];
 
-// selection: "l:<id>" = one listing, "g:<name>" = comparison group
+// selection: "l:<id>" = one listing, "g:<name>" = category (same product on several sites)
 // median off by default: it's often far above the cheapest offers and flattens the line that matters
 const hidden = new Set(JSON.parse(localStorage.getItem('eptHidden') || '["median"]'));
 let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = 'native';
@@ -161,31 +162,43 @@ function spark(points) {
   return `<svg viewBox="0 0 84 34"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`;
 }
 
+// Sidebar: one block per category (a category = listings of the same product on different sites),
+// each showing its listings nested underneath; uncategorised listings at the bottom.
+const collapsed = new Set(JSON.parse(localStorage.getItem('eptCollapsed') || '[]'));
+function listingCard(l, nested) {
+  const ch = l.change_24h;
+  const chs = ch == null ? '' : `<span class="${ch > 0 ? 'up' : ch < 0 ? 'down' : ''}">${ch > 0 ? '+' : ''}${ch.toFixed(1)}%</span> 24h · `;
+  // inside a category the category name already says what it is, so lead with the site
+  const label = nested ? `${badge(l.site)}<span style="color:var(--muted)">${esc(l.name)}</span>` : `${badge(l.site)}${esc(l.name)}`;
+  return `<div class="card ${nested ? 'nested' : ''} ${sel === 'l:' + l.id ? 'sel' : ''}" data-sel="l:${l.id}">
+    <div class="n" title="${esc(l.name)}">${label}</div>
+    <div class="p">${l.last ? fmt(l.last.min) + ' ' + esc(l.currency) : '–'} <span class="s">${esc(l.unit)}</span></div>
+    ${spark(l.spark)}
+    <div class="s">${chs}${l.last_error ? '<span class="err">⚠ error</span>' : ago(l.last?.t)}</div>
+  </div>`;
+}
 function renderList() {
   const gs = groups();
   let html = '';
-  if (gs.size) {
-    html += '<div class="sect">Comparisons</div>';
-    for (const [name, ls] of gs) {
-      const live = ls.filter((l) => l.last);
-      const best = live.sort((a, b) => a.last.min - b.last.min)[0];
-      html += `<div class="grp ${sel === 'g:' + name ? 'sel' : ''}" data-sel="g:${esc(name)}">
-        <div class="n">⇄ ${esc(name)}</div>
-        <div class="s">${ls.length} listings${best ? ` · cheapest now: <b style="color:var(--text)">${fmt(best.last.min)} ${esc(best.currency)}</b> on ${esc(SITE[best.site] || best.site)}` : ''}</div></div>`;
-    }
-    html += '<div class="sect">Listings</div>';
+  for (const [name, ls] of [...gs].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const live = ls.filter((l) => l.last);
+    const cmp = (l) => (new Set(ls.map((x) => x.currency)).size > 1 ? l.last.min_usd : l.last.min);
+    const best = [...live].sort((a, b) => cmp(a) - cmp(b))[0];
+    const open = !collapsed.has(name);
+    html += `<div class="grp ${sel === 'g:' + name ? 'sel' : ''}" data-sel="g:${esc(name)}">
+      <div class="n"><span class="fold" data-fold="${esc(name)}">${open ? '▾' : '▸'}</span> ${esc(name)}</div>
+      <div class="s">${ls.length} site${ls.length === 1 ? '' : 's'}${best ? ` · cheapest: <b style="color:var(--text)">${fmt(best.last.min)} ${esc(best.currency)}</b> on ${esc(SITE[best.site] || best.site)}` : ''}</div></div>`;
+    if (open) html += [...ls].sort((a, b) => (a.last ? cmp(a) : Infinity) - (b.last ? cmp(b) : Infinity)).map((l) => listingCard(l, true)).join('');
   }
-  html += state.listings.map((l) => {
-    const ch = l.change_24h;
-    const chs = ch == null ? '' : `<span class="${ch > 0 ? 'up' : ch < 0 ? 'down' : ''}">${ch > 0 ? '+' : ''}${ch.toFixed(1)}%</span> 24h · `;
-    return `<div class="card ${sel === 'l:' + l.id ? 'sel' : ''}" data-sel="l:${l.id}">
-      <div class="n" title="${esc(l.name)}">${badge(l.site)}${esc(l.name)}</div>
-      <div class="p">${l.last ? fmt(l.last.min) + ' ' + esc(l.currency) : '–'} <span class="s">${esc(l.unit)}</span></div>
-      ${spark(l.spark)}
-      <div class="s">${chs}${l.last_error ? '<span class="err">⚠ error</span>' : ago(l.last?.t)}</div>
-    </div>`;
-  }).join('') || '<div class="empty">Nothing tracked yet. Paste an Eldorado or G2G link below.</div>';
+  const loose = state.listings.filter((l) => !l.group);
+  if (gs.size && loose.length) html += '<div class="sect">Uncategorised</div>';
+  html += loose.map((l) => listingCard(l, false)).join('');
+  if (!state.listings.length) html = '<div class="empty">Nothing tracked yet. Paste an Eldorado, G2G or FunPay link below.</div>';
   $('#list').innerHTML = html;
+  document.querySelectorAll('[data-fold]').forEach((el) => el.onclick = (e) => {
+    e.stopPropagation(); const n = el.dataset.fold; collapsed.has(n) ? collapsed.delete(n) : collapsed.add(n);
+    localStorage.setItem('eptCollapsed', JSON.stringify([...collapsed])); renderList();
+  });
   document.querySelectorAll('[data-sel]').forEach((el) => el.onclick = () => select(el.dataset.sel));
 }
 
@@ -198,7 +211,7 @@ async function render() {
   if (picking) return;
   const el = $('#detail');
   if (!sel) {
-    el.innerHTML = `<div class="empty"><b>How this works</b><br>Paste a link to an Eldorado currency or top-up page, or a G2G product (open a card like "2,400 V-Bucks" or a gold server first). Every time anyone opens this page, prices older than ${state.config.refresh_minutes || 10} minutes are re-fetched, so the graphs fill up as people visit.<br><br>To compare sites, put the matching listings into the same <b>comparison group</b> (button in the listing view).</div>`;
+    el.innerHTML = `<div class="empty"><b>How this works</b><br>Paste a link to an Eldorado currency or top-up page, or a G2G product (open a card like "2,400 V-Bucks" or a gold server first). Every time anyone opens this page, prices older than ${state.config.refresh_minutes || 10} minutes are re-fetched, so the graphs fill up as people visit.<br><br>To compare sites, put the matching listings into the same <b>category</b> (button in the listing view).</div>`;
     return;
   }
   if (sel.startsWith('g:')) return renderGroup(el, sel.slice(2));
@@ -214,7 +227,7 @@ async function renderListing(el, l) {
     <div class="head">
       <h2>${badge(l.site)}${esc(l.name)}</h2>
       <a href="${esc(l.page_url)}" target="_blank" rel="noopener">Open on ${esc(SITE[l.site] || l.site)} ↗</a>
-      <button data-a="group">${l.group ? '⇄ ' + esc(l.group) : 'Add to comparison'}</button>
+      <button data-a="group">${l.group ? 'Category: ' + esc(l.group) : 'Set category'}</button>
       <button data-a="rename">Rename</button>
       <a href="/api/listings/${l.id}.csv"><button>CSV</button></a>
       <button data-a="del">Delete</button>
@@ -245,7 +258,7 @@ async function renderListing(el, l) {
       if (a === 'rename') { const n = prompt('Name (empty = automatic)', l.name); if (n === null) return; await api('/api/listings/' + l.id, { method: 'PATCH', body: JSON.stringify({ name: n }) }); }
       if (a === 'group') {
         const existing = [...groups().keys()];
-        const n = prompt(`Comparison group for this listing${existing.length ? ' (existing: ' + existing.join(', ') + ')' : ''}.\nListings in the same group are drawn on one chart. Empty = remove.`, l.group || '');
+        const n = prompt(`Category for this listing${existing.length ? ' (existing: ' + existing.join(', ') + ')' : ''}.\nListings in the same category are compared on one chart. Empty = remove.`, l.group || '');
         if (n === null) return;
         await api('/api/listings/' + l.id, { method: 'PATCH', body: JSON.stringify({ group: n }) });
       }
@@ -280,7 +293,7 @@ async function renderGroup(el, name) {
     .sort((a, b) => (a.now ?? Infinity) - (b.now ?? Infinity));
   const cur = useUsd ? 'USD' : [...currencies][0] || '';
   el.innerHTML = `
-    <div class="head"><h2>⇄ ${esc(name)}</h2></div>
+    <div class="head"><h2>${esc(name)}</h2><span class="hint">category · ${members.length} site${members.length === 1 ? '' : 's'}</span></div>
     ${units.size > 1 ? `<div class="err">⚠ These listings are priced in different units (${[...units].map((u) => esc(u || 'per 1')).join(' vs ')}), so the lines aren't directly comparable.</div>` : ''}
     <table class="cmp"><tr><th>Listing</th><th>Cheapest now (${esc(cur)})</th><th>Lowest in range</th><th>vs best</th><th>Updated</th></tr>
       ${ranked.map(({ l, i, now, low }, k) => `<tr>

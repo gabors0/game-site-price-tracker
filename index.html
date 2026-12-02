@@ -33,6 +33,7 @@
   button:hover { background:#2a2f3e; } button.on { background:#2b3a5c; border-color:#4a6aa8; }
   button.primary { white-space:nowrap; background:var(--accent); color:#1b1400; border-color:var(--accent); font-weight:600; }
   button:disabled { opacity:.5; cursor:wait; }
+  #refreshBtn { font-variant-numeric:tabular-nums; min-width:96px; } #refreshBtn:disabled { cursor:default; }
   .hint { color:var(--muted); font-size:12px; }
   section { display:flex; flex-direction:column; min-width:0; padding:16px 22px; gap:12px; }
   .head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
@@ -64,6 +65,7 @@
 <header>
   <h1><span>◆</span> Game market price tracker</h1>
   <div class="status"><span class="pulse" id="pulse"></span><span id="statusText">loading…</span></div>
+  <button id="refreshBtn" disabled>↻ Refresh</button>
 </header>
 <main>
   <aside>
@@ -122,8 +124,26 @@ async function load(visit) {
   $('#pulse').classList.toggle('on', state.refreshing);
   $('#statusText').textContent = state.refreshing ? 'fetching fresh prices…'
     : `Prices refresh when someone visits (max every ${c.refresh_minutes} min)` + (c.background_minutes > 0 ? ` + every ${c.background_minutes} min automatically` : '');
+  cooldownUntil = Date.now() + (state.cooldown_left || 0) * 1000;
+  paintRefresh();
   if (state.refreshing) setTimeout(() => load(false), 4000);
 }
+
+// Refresh button: the server keeps one cooldown for everyone, the page just shows it.
+let cooldownUntil = 0;
+function paintRefresh() {
+  const b = $('#refreshBtn'), left = Math.ceil((cooldownUntil - Date.now()) / 1000);
+  b.disabled = !!state.refreshing || left > 0;
+  b.textContent = state.refreshing ? '↻ Fetching…' : left > 0 ? `↻ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '↻ Refresh';
+  b.title = left > 0 ? 'Someone refreshed recently. The button unlocks when the timer runs out.'
+    : `Fetch fresh prices for every listing now (at most every ${state.config.refresh_cooldown_minutes ?? 5} min)`;
+}
+setInterval(() => state.config && paintRefresh(), 1000);
+$('#refreshBtn').onclick = async () => {
+  $('#refreshBtn').disabled = true;
+  try { await api('/api/refresh', { method: 'POST' }); } catch { /* 409/429: the reloaded state shows why */ }
+  load(false).catch((e) => { $('#statusText').textContent = 'Server error: ' + e.message; });
+};
 
 function spark(points) {
   if (points.length < 2) return '<svg></svg>';

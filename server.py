@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Shared game-marketplace price tracker (Eldorado.gg + G2G) - self-hosted, zero dependencies (Python 3.9+ stdlib only).
+Shared game-marketplace price tracker (Eldorado.gg + G2G + FunPay) - self-hosted, zero dependencies (Python 3.9+ stdlib only).
 
 Whenever someone opens the site, listings whose newest snapshot is older than
 REFRESH_MINUTES are re-fetched from Eldorado in the background, so every visit
@@ -17,9 +17,11 @@ Environment variables:
   ADMIN_TOKEN=            if set, required to add/rename/delete listings
   MAX_LISTINGS=50
   G2G_COUNTRY=HU          country G2G uses for availability
-  ELDORADO_BASE=https://www.eldorado.gg   G2G_API=https://sls.g2g.com   (override only for testing)
+  ELDORADO_BASE=https://www.eldorado.gg   G2G_API=https://sls.g2g.com   FUNPAY_BASE=https://funpay.com
+  ECB_RATES=... CBR_RATES=...   (override only for testing)
 """
 import csv
+import html as htmllib
 import io
 import json
 import math
@@ -51,6 +53,9 @@ API = BASE + "/api/predefinedOffers/augmentedGame/"
 G2G_API = os.environ.get("G2G_API", "https://sls.g2g.com").rstrip("/")
 G2G_SITE = "https://www.g2g.com"
 G2G_COUNTRY = os.environ.get("G2G_COUNTRY", "HU").upper()
+FUNPAY_BASE = os.environ.get("FUNPAY_BASE", "https://funpay.com").rstrip("/")
+ECB_RATES = os.environ.get("ECB_RATES", "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
+CBR_RATES = os.environ.get("CBR_RATES", "https://www.cbr-xml-daily.ru/daily_json.js")
 TOP_N = 5
 WIDE_PAGE = 50  # top-up pages only show ~6 offers ranked by score; look at more to find the real minimum
 
@@ -94,6 +99,8 @@ if "site" not in _cols:
     _db.execute("ALTER TABLE listings ADD COLUMN site TEXT DEFAULT 'eldorado'")
 if "compare_group" not in _cols:
     _db.execute("ALTER TABLE listings ADD COLUMN compare_group TEXT")
+if "params" not in _cols:  # FunPay: the chosen filters
+    _db.execute("ALTER TABLE listings ADD COLUMN params TEXT")
 _db.commit()
 
 
@@ -242,7 +249,9 @@ def resolve_page(page_url):
         return ("eldorado",) + resolve_eldorado(u)
     if re.search(r"(^|\.)g2g\.com$", host):
         return ("g2g",) + resolve_g2g(u)
-    raise ValueError("Paste a link from eldorado.gg or g2g.com")
+    if re.search(r"(^|\.)funpay\.com$", host):
+        raise ValueError("FunPay links need filters - use the add form on the page")
+    raise ValueError("Paste a link from eldorado.gg, g2g.com or funpay.com")
 
 
 def resolve_g2g(u):
@@ -286,6 +295,195 @@ def extract_g2g(payload):
             "usd": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
             "qty": r.get("available_qty") if isinstance(r.get("available_qty"), (int, float)) else None,
             "seller": r.get("username"), "variant": [r["title"]] if r.get("title") else [], "unit": r.get("unit_name"),
+        })
+    return out
+
+
+# ---------------------------------------------------------------- exchange rates
+_rates = {"t": 0.0, "eur": {}, "rub": {}}
+_rates_lock = threading.Lock()
+
+
+def fetch_text(url, headers=None, timeout=30):
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": HEADERS["User-Agent"]})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        host = urllib.parse.urlparse(url).netloc
+        hint = " (blocked by Cloudflare?)" if e.code in (403, 429, 503) else ""
+        raise RuntimeError(f"{host} answered HTTP {e.code}{hint}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Can't reach {urllib.parse.urlparse(url).netloc}: {e.reason}") from None
+
+
+def rate(src, dst):
+    """How many dst for 1 src. ECB daily rates (EUR/USD/HUF/...), Bank of Russia for RUB. Cached 6 h."""
+    src, dst = src.upper(), dst.upper()
+    if src == dst:
+        return 1.0
+    need_rub = "RUB" in (src, dst)
+    with _rates_lock:
+        stale = time.time() - _rates["t"] > 6 * 3600
+        try:
+            if stale or not _rates["eur"]:
+                xml = fetch_text(ECB_RATES)
+                eur = {"EUR": 1.0}
+                eur.update({c: float(v) for c, v in re.findall(r"currency='([A-Z]{3})'\s+rate='([\d.]+)'", xml)})
+                _rates.update(t=time.time(), eur=eur)
+                if stale:
+                    _rates["rub"] = {}
+            if need_rub and not _rates["rub"]:  # ECB has published no RUB rate since 2022
+                data = json.loads(fetch_text(CBR_RATES))
+                _rates["rub"] = {c: v["Value"] / v["Nominal"] for c, v in data["Valute"].items()}  # RUB per 1 unit
+        except Exception as e:
+            if not _rates["eur"] or (need_rub and not _rates["rub"]):
+                raise RuntimeError(f"Exchange rates unavailable: {e}") from None
+            log("rate refresh failed, using cached rates:", e)
+        eur, rub = _rates["eur"], _rates["rub"]
+    if need_rub:
+        to_rub = lambda c: 1.0 if c == "RUB" else rub[c]
+        if any(c != "RUB" and c not in rub for c in (src, dst)):
+            raise RuntimeError(f"No exchange rate for {src}->{dst}")
+        return to_rub(src) / to_rub(dst)
+    if src not in eur or dst not in eur:
+        raise RuntimeError(f"No exchange rate for {src}->{dst}")
+    return eur[dst] / eur[src]
+
+
+# ---------------------------------------------------------------- FunPay
+# FunPay sends every offer of a category in one HTML page; its filters only hide rows in the
+# browser. Each row carries its filter values as data-* attributes and its price in data-s.
+FUNPAY_SYMBOLS = {"€": "EUR", "$": "USD", "₽": "RUB"}
+_page_cache = {}
+_page_lock = threading.Lock()
+
+
+def funpay_html(url):
+    """One download per page per 2 minutes, shared by every listing on that page (~4 MB each)."""
+    with _page_lock:
+        hit = _page_cache.get(url)
+        if hit and time.time() - hit[0] < 120:
+            return hit[1]
+    html = fetch_text(url, {"User-Agent": HEADERS["User-Agent"], "Accept": "text/html", "Accept-Language": "en-US,en;q=0.9"}, timeout=60)
+    if 'class="tc-item' not in html and "showcase" not in html:
+        raise RuntimeError("FunPay returned a page without offers (blocked, or the layout changed)")
+    with _page_lock:
+        _page_cache.clear()  # keep memory small: only the latest page
+        _page_cache[url] = (time.time(), html)
+    return html
+
+
+_attr_re = re.compile(r'([\w:-]+)="([^"]*)"')
+_tag_re = re.compile(r"<[^>]+>")
+
+
+def parse_funpay(html):
+    title = htmllib.unescape((re.search(r"<title>([^<]*)</title>", html) or [None, ""])[1])
+    name = re.split(r"\s+-\s+|\s+/\s+", title)[0].strip() or "FunPay"
+    filters = []
+    m = re.search(r'<select[^>]*name="server"[^>]*>(.*?)</select>', html, re.S)
+    if m:
+        opts = re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', m.group(1))
+        filters.append({"key": "server", "label": htmllib.unescape(opts[0][1].strip()) if opts and not opts[0][0] else "Server",
+                        "options": [{"value": htmllib.unescape(v), "label": htmllib.unescape(t.strip())} for v, t in opts if v]})
+    blocks = list(re.finditer(r'<div class="form-group lot-field[^"]*" data-id="([^"]+)">', html))
+    for bi, bm in enumerate(blocks):
+        fid = bm.group(1)
+        body = html[bm.end(): blocks[bi + 1].start() if bi + 1 < len(blocks) else bm.end() + 8000]
+        key = "f-" + fid
+        sel = re.search(r"<select[^>]*>(.*?)</select>", body, re.S)
+        if sel:
+            opts = re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', sel.group(1))
+            label = htmllib.unescape(opts[0][1].strip()) if opts and not opts[0][0] else fid.title()
+            options = [{"value": htmllib.unescape(v), "label": htmllib.unescape(t.strip())} for v, t in opts if v]
+        else:
+            btns = re.findall(r'<button[^>]*value="([^"]*)"[^>]*>([^<]*)</button>', body)
+            label = "Amount" if fid.startswith("quantity") else fid.title()
+            options = [{"value": htmllib.unescape(v), "label": htmllib.unescape(t.strip())} for v, t in btns if v]
+        if options:
+            filters.append({"key": key, "label": label, "options": options})
+    rows = []
+    starts = [mm.start() for mm in re.finditer(r'<a [^>]*class="tc-item', html)]
+    for i, st in enumerate(starts):
+        seg = html[st: starts[i + 1] if i + 1 < len(starts) else st + 6000]
+        tag = seg[: seg.index(">") + 1]
+        attrs = {k: htmllib.unescape(v) for k, v in _attr_re.findall(tag)}
+        pm = re.search(r'class="tc-price"[^>]*data-s="([\d.]+)"[^>]*>(.*?)</div>', seg, re.S)
+        if not pm:
+            continue
+        shown = htmllib.unescape(_tag_re.sub("", pm.group(2))).strip()
+        cur = next((c for sym, c in FUNPAY_SYMBOLS.items() if sym in shown), None) or \
+              (re.search(r"\b(EUR|USD|RUB)\b", shown) or [None, None])[1]
+        seller = re.search(r'class="media-user-name"[^>]*>\s*(?:<[^>]+>)*\s*([^<]+)', seg)
+        rows.append({"attrs": attrs, "price": float(pm.group(1)), "currency": cur,
+                     "seller": seller.group(1).strip() if seller else None})
+    return {"name": name, "filters": filters, "rows": rows}
+
+
+def funpay_match(row, chosen):
+    a = row["attrs"]
+    for key, want in chosen.items():
+        if want in (None, ""):
+            continue
+        have = a.get("data-" + key)
+        if key == "f-quantity":  # "different amount" offers keep the real number in f-quantity2
+            if have is not None and have.lower() == str(want).lower():
+                continue
+            if a.get("data-f-quantity2") == str(want):
+                continue
+            return False
+        if have is None or have.lower() != str(want).lower():
+            return False
+    return True
+
+
+def funpay_filters_with_counts(parsed):
+    out = []
+    for f in parsed["filters"]:
+        opts = [{**o, "count": sum(1 for r in parsed["rows"] if funpay_match(r, {f["key"]: o["value"]}))} for o in f["options"]]
+        out.append({**f, "options": opts})
+    return out
+
+
+def funpay_page_url(u):
+    m = re.match(r"^/(?:[a-z]{2}/)?lots/(\d+)/?$", u.path)
+    if not m:
+        if "/chips/" in u.path:
+            raise ValueError("FunPay currency pages (/chips/) aren't supported yet - use a /lots/ page like V-Bucks")
+        raise ValueError("Paste a FunPay category link like funpay.com/en/lots/928/")
+    return f"{FUNPAY_BASE}/en/lots/{m.group(1)}/"
+
+
+def resolve_funpay(u, chosen):
+    page = funpay_page_url(u)
+    parsed = parse_funpay(funpay_html(page))
+    by_key = {f["key"]: f for f in parsed["filters"]}
+    clean, labels = {}, []
+    for key, val in (chosen or {}).items():
+        if val in (None, ""):
+            continue
+        f = by_key.get(key)
+        opt = f and next((o for o in f["options"] if o["value"] == val), None)
+        if not opt:
+            raise ValueError(f"Unknown filter value {key}={val}")
+        clean[key] = val
+        labels.append(opt["label"] + (" V-Bucks" if key == "f-quantity" and "v-bucks" in parsed["name"].lower() else ""))
+    if not any(funpay_match(r, clean) for r in parsed["rows"]):
+        raise ValueError("No offers match these filters right now")
+    canonical = page + ("#" + urllib.parse.urlencode(sorted(clean.items())) if clean else "")
+    return canonical, [page], parsed["name"], clean, " · ".join(labels)
+
+
+def extract_funpay(html, chosen):
+    out = []
+    for r in parse_funpay(html)["rows"]:
+        if not funpay_match(r, chosen) or not r["currency"]:
+            continue
+        out.append({
+            "price": r["price"] * rate(r["currency"], CURRENCY), "currency": CURRENCY,
+            "usd": r["price"] * rate(r["currency"], "USD"), "qty": None, "seller": r["seller"],
+            "variant": [], "unit": None,
         })
     return out
 
@@ -346,11 +544,15 @@ def resolve_eldorado(u):
 def fetch_listing(row, trigger):
     offers, by_id = [], {}
     try:
+        site = row["site"] or "eldorado"
         for i, ep in enumerate(json.loads(row["endpoints"])):
             if i:
                 time.sleep(1 + random.random())
-            extractor = extract_g2g if (row["site"] or "eldorado") == "g2g" else extract_offers
-            for o in extractor(get_json(ep)):
+            if site == "funpay":
+                found = extract_funpay(funpay_html(ep), json.loads(row["params"] or "{}"))
+            else:
+                found = (extract_g2g if site == "g2g" else extract_offers)(get_json(ep))
+            for o in found:
                 by_id.setdefault((o["seller"], o["price"], o["qty"]), o)
         offers = list(by_id.values())
         if not offers:
@@ -519,19 +721,32 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/refresh":
             return self.send(*manual_refresh())
-        if self.path != "/api/listings":
+        if self.path not in ("/api/listings", "/api/funpay/filters"):
             return self.send(404, {"error": "not found"})
         if not self.is_admin():
             return self.send(401, {"error": "Wrong or missing admin token"})
         try:
-            url = str(self.body_json().get("url", ""))
+            body = self.body_json()
+            url = str(body.get("url", "")).strip()
+            is_funpay = re.search(r"(^|\.)funpay\.com$", urllib.parse.urlparse(url).netloc or "", re.I)
+            if self.path == "/api/funpay/filters":  # step 1 of adding a FunPay listing
+                if not is_funpay:
+                    raise ValueError("Not a funpay.com link")
+                page = funpay_page_url(urllib.parse.urlparse(url))
+                parsed = parse_funpay(funpay_html(page))
+                return self.send(200, {"name": parsed["name"], "offers": len(parsed["rows"]), "filters": funpay_filters_with_counts(parsed)})
             if q("SELECT COUNT(*) c FROM listings", one=True)["c"] >= MAX_LISTINGS:
                 raise ValueError(f"Limit of {MAX_LISTINGS} listings reached")
-            site, canonical, endpoints, name = resolve_page(url)
+            params, variant = None, ""
+            if is_funpay:
+                site = "funpay"
+                canonical, endpoints, name, params, variant = resolve_funpay(urllib.parse.urlparse(url), body.get("filters") or {})
+            else:
+                site, canonical, endpoints, name = resolve_page(url)
             if q("SELECT id FROM listings WHERE page_url=?", (canonical,), one=True):
                 raise ValueError("Already tracked")
-            lid = execute("INSERT INTO listings (site,page_url,name,endpoints,created) VALUES (?,?,?,?,?)",
-                          (site, canonical, name, json.dumps(endpoints), time.time()))
+            lid = execute("INSERT INTO listings (site,page_url,name,endpoints,created,params,variant) VALUES (?,?,?,?,?,?,?)",
+                          (site, canonical, name, json.dumps(endpoints), time.time(), json.dumps(params) if params is not None else None, variant))
         except (ValueError, RuntimeError) as e:
             return self.send(400, {"error": str(e)})
         row = q("SELECT * FROM listings WHERE id=?", (lid,), one=True)

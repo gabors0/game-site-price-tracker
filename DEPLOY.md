@@ -38,6 +38,19 @@ head -c 300 /tmp/g2g.json; echo
 ```
 
 **Check:** prints `200`, and the JSON contains `"converted_unit_price"`. If only G2G fails, carry on: Eldorado still works. Just include the failure in the report.
+
+And FunPay (a ~4 MB HTML page), plus the ECB exchange-rate feed it needs:
+
+```bash
+curl -s -o /tmp/fp.html -w "%{http_code}\n" -H 'Accept-Language: en-US,en;q=0.9' \
+  -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' \
+  'https://funpay.com/en/lots/928/'
+grep -o 'class="tc-item' /tmp/fp.html | wc -l          # number of offers, expect > 100
+grep -o 'class="unit">[^<]*' /tmp/fp.html | sort | uniq -c   # currency symbol FunPay shows the server
+curl -s -o /dev/null -w "%{http_code}\n" https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml
+```
+
+**Check:** `200`, many offers, and `200` from the ECB. Report which currency symbol FunPay used (€, $ or ₽). If it's ₽, also check `curl -s -o /dev/null -w "%{http_code}\n" https://www.cbr-xml-daily.ru/daily_json.js` returns `200`.
 `403`/`503` or an HTML page means Cloudflare is blocking the server. Stop and report it, because nothing after this step will work.
 
 ## 1. Get the code

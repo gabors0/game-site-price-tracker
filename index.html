@@ -48,7 +48,10 @@
   .legend { margin-left:auto; display:flex; gap:14px; color:var(--muted); font-size:12.5px; }
   .legend span::before { content:""; display:inline-block; width:12px; height:3px; border-radius:2px; margin-right:6px; vertical-align:middle; background:var(--c); }
   .badge { display:inline-block; font-size:10.5px; font-weight:700; letter-spacing:.03em; padding:1px 5px; border-radius:4px; margin-right:6px; vertical-align:1px; }
-  .badge.eldorado { background:#3b2f0a; color:#fbbf24; } .badge.g2g { background:#3a1414; color:#f87171; }
+  .badge.eldorado { background:#3b2f0a; color:#fbbf24; } .badge.g2g { background:#3a1414; color:#f87171; } .badge.funpay { background:#0f2d3a; color:#38bdf8; }
+  .fp { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px; max-width:900px; }
+  .fp label { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12.5px; }
+  select { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:7px 9px; font:inherit; }
   .grp { padding:10px 16px; border-bottom:1px solid var(--line2); cursor:pointer; background:#13161e; }
   .grp:hover { background:#1a1d26; } .grp.sel { background:#1f2430; box-shadow:inset 3px 0 var(--accent); }
   .grp .n { font-weight:600; } .grp .s { color:var(--muted); font-size:12px; }
@@ -71,7 +74,7 @@
   <aside>
     <div class="list" id="list"></div>
     <form class="add" id="addForm">
-      <input id="addUrl" placeholder="Paste an Eldorado or G2G link" autocomplete="off">
+      <input id="addUrl" placeholder="Paste an Eldorado, G2G or FunPay link" autocomplete="off">
       <div style="display:flex;gap:8px;align-items:center">
         <button class="primary" id="addBtn">Track it</button>
         <span class="hint" id="addMsg">a V-Bucks amount, a gold server…</span>
@@ -90,7 +93,7 @@ const fmt = (n) => {
 };
 const ago = (t) => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
 const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const SITE = { eldorado: 'Eldorado', g2g: 'G2G' };
+const SITE = { eldorado: 'Eldorado', g2g: 'G2G', funpay: 'FunPay' };
 const badge = (site) => `<span class="badge ${esc(site)}">${esc(SITE[site] || site)}</span>`;
 const PALETTE = ['#60a5fa', '#f87171', '#4ade80', '#f59e0b', '#a78bfa', '#2dd4bf', '#f472b6'];
 
@@ -100,7 +103,8 @@ const hidden = new Set(JSON.parse(localStorage.getItem('eptHidden') || '["median
 let state = { listings: [], config: {} }, sel = decodeURIComponent(location.hash.slice(1)) || null, range = 7 * 86400, field = 'native';
 const token = () => localStorage.getItem('eptToken') || '';
 const groups = () => { const m = new Map(); for (const l of state.listings) if (l.group) (m.get(l.group) || m.set(l.group, []).get(l.group)).push(l); return m; };
-const select = (s) => { sel = s; history.replaceState(null, '', '#' + encodeURIComponent(s)); render(); };
+let picking = false; // FunPay filter picker open: background reloads must not wipe it
+const select = (s) => { picking = false; sel = s; history.replaceState(null, '', '#' + encodeURIComponent(s)); render(); };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token(), ...(opts.headers || {}) } });
@@ -188,6 +192,7 @@ const wireRange = (el) => el.querySelectorAll('[data-r]').forEach((b) => b.oncli
 
 async function render() {
   renderList();
+  if (picking) return;
   const el = $('#detail');
   if (!sel) {
     el.innerHTML = `<div class="empty"><b>How this works</b><br>Paste a link to an Eldorado currency or top-up page, or a G2G product (open a card like "2,400 V-Bucks" or a gold server first). Every time anyone opens this page, prices older than ${state.config.refresh_minutes || 10} minutes are re-fetched, so the graphs fill up as people visit.<br><br>To compare sites, put the matching listings into the same <b>comparison group</b> (button in the listing view).</div>`;
@@ -335,12 +340,36 @@ $('#addForm').onsubmit = async (e) => {
   const url = $('#addUrl').value.trim(); if (!url) return;
   const btn = $('#addBtn'); btn.disabled = true; $('#addMsg').textContent = 'checking the link…';
   try {
+    if (/(^|\.)funpay\.com$/i.test(new URL(url).hostname)) { await funpayPicker(url); $('#addMsg').textContent = 'pick the filters on the right'; btn.disabled = false; return; }
     const l = await api('/api/listings', { method: 'POST', body: JSON.stringify({ url }) });
     $('#addUrl').value = ''; $('#addMsg').textContent = 'Added: ' + l.name; sel = 'l:' + l.id;
     await load(false);
   } catch (err) { $('#addMsg').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   btn.disabled = false;
 };
+// FunPay keeps every offer of a category on one page and filters in the browser, so the
+// filters aren't in the link: ask the server which ones the page has, then let the user pick.
+async function funpayPicker(url) {
+  const info = await api('/api/funpay/filters', { method: 'POST', body: JSON.stringify({ url }) });
+  const el = $('#detail');
+  sel = null; picking = true; renderList();
+  el.innerHTML = `
+    <div class="head"><h2>${badge('funpay')}${esc(info.name)}</h2></div>
+    <div class="hint">${info.offers} offers on this page. Pick the same filters you would on FunPay; leave a filter on "any" to skip it. Numbers in brackets are how many offers each option has on its own.</div>
+    <div class="fp">${info.filters.map((f) => `<label>${esc(f.label)}
+      <select data-key="${esc(f.key)}"><option value="">any</option>${f.options.map((o) => `<option value="${esc(o.value)}"${o.count ? '' : ' disabled'}>${esc(o.label)} (${o.count})</option>`).join('')}</select></label>`).join('')}
+    </div>
+    <div style="display:flex;gap:10px;align-items:center"><button class="primary" id="fpSave">Track this selection</button><span class="hint" id="fpMsg"></span></div>`;
+  $('#fpSave').onclick = async () => {
+    const filters = {}; el.querySelectorAll('select[data-key]').forEach((s) => { if (s.value) filters[s.dataset.key] = s.value; });
+    $('#fpSave').disabled = true; $('#fpMsg').textContent = 'checking…';
+    try {
+      const l = await api('/api/listings', { method: 'POST', body: JSON.stringify({ url, filters }) });
+      $('#addUrl').value = ''; $('#addMsg').textContent = 'Added: ' + l.name; picking = false; sel = 'l:' + l.id; await load(false);
+    } catch (e) { $('#fpMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; $('#fpSave').disabled = false; }
+  };
+}
+
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
 load(true).catch((e) => { $('#statusText').textContent = 'Server error: ' + e.message; });
 </script>

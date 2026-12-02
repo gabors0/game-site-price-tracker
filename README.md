@@ -1,6 +1,6 @@
 # Game market price tracker
 
-Shared, self-hosted price history for game-currency and top-up listings on **[Eldorado.gg](https://www.eldorado.gg)** and **[G2G](https://www.g2g.com)**: V-Bucks amounts, WoW gold per server, and so on. You can compare the same product across both sites on one chart.
+Shared, self-hosted price history for game-currency and top-up listings on **[Eldorado.gg](https://www.eldorado.gg)**, **[G2G](https://www.g2g.com)** and **[FunPay](https://funpay.com)**: V-Bucks amounts, WoW gold per server, and so on. You can compare the same product across sites on one chart.
 
 Neither site offers price history. This server builds one: **every time someone opens the site**, listings whose newest snapshot is older than `REFRESH_MINUTES` are re-fetched from Eldorado in the background, and everyone sees the same graphs.
 
@@ -59,6 +59,12 @@ ingress:
 | G2G gold | `…g2g.com/categories/wow-gold/offer/group?fa=…&region_id=…` | WoW Gold — Area 52 [US] - Horde (per 1K) |
 
 On Eldorado, copy the link **after** choosing the server or amount, because those choices are part of the URL.
+| FunPay | `…funpay.com/en/lots/928/` + filters you pick on the page | Fortnite V-Bucks — Officially (recommended) · By logging in to the account · 2400 V-Bucks |
+
+![FunPay filter picker (test data)](docs/funpay-picker.png)
+
+**FunPay** links don't contain filters: FunPay puts every offer of a category on one page and filters it in your browser. So after you paste a `/lots/…/` link, the page shows FunPay's own filters (platform, top-up type, how you receive it, amount) with offer counts, and you pick them there. The server then downloads the category page (one ~4 MB request, shared by every FunPay listing on that page) and filters the offers itself. Offers filed under "other amount" still count if their amount matches. Currency pages (`/chips/`) aren't supported yet.
+
 On G2G, click a specific product card first. A plain category link (`/categories/fn-top-up`) mixes every product together, so it's rejected.
 Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many different things, so one price line for the page wouldn't mean anything.
 
@@ -79,6 +85,8 @@ Item (`/i/`) and account (`/a/`) pages are rejected: each one lists many differe
 ## How it gets prices
 
 It calls the same internal JSON endpoints the sites' own pages use.
+
+**FunPay:** the category page HTML. Each offer row carries its filter values as `data-f-*` attributes and its price in `data-s`. Prices are in EUR, USD or RUB, whichever FunPay shows to the server (EUR from a Hungarian IP). They're converted to `CURRENCY` with the ECB's daily rates, or the Bank of Russia's for RUB, since the ECB stopped publishing a rouble rate in 2022. Rates are cached for 6 hours.
 
 **G2G:** `sls.g2g.com/v3/offer/search?seo_term=…&filter_attr=…&region_id=…&currency=HUF&sort=lowest_price`, the cheapest 20 offers, already converted to your currency by G2G.
 
